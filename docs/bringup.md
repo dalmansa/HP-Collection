@@ -685,3 +685,21 @@ Background runs (window off-screen, no focus; `poa_newgame.pad` + Start at 135 s
 w169 (1280x720, 16:9) and w43 (1024x768, 4:3): `[PAGE] PC Settings opened` / `closed`, the hint under the pause
 menu, the page centred in the 4:3 menu area, Right stepped Frame rate 60 -> 120, B closed it and the pause menu
 stayed on Resume Game (no press leaked into APT).
+
+## Sound effects going quiet (2026-12-04, any frame rate)
+
+**Report.** A few minutes into the Hogwarts Express (after the book fight) Flippendo, doors and hits make no sound;
+the same at 30 and 240 fps. Also in issue #12's comments ("The sound of Harry's spell simply disappears").
+
+**Trace** (`RECOMP_DSOUND_TRACE=1`, New Game to past the book, 30 fps, PAL disc). The level makes 181 one-shot buffers
+at load. Per buffer, the calls run `Play`, the voice plays to its end, then `PauseEx(.., DSBPAUSE_PAUSE)`; the next use
+is a plain `Play`. Counts: 139 pauses after an end, 43 pauses of a playing voice, 30 `Play` calls on a paused buffer,
+**no** `Pause`/`PauseEx` with `DSBPAUSE_RESUME` in the whole run. None of those 30 second plays reached its end.
+
+**Cause.** `buf_Play` set `playing` but left `paused`, so the mixer skipped the voice: silent, never at its end, and
+`GetStatus` kept answering `DSBSTATUS_PLAYING`. The game treats such a buffer as busy, so every reuse took one buffer
+out of the pool until none were left. The title never resumes a voice, so on the console `Play` must start a paused
+one again (inferred from the call pattern; not checked against the XDK or hardware).
+
+**Fix.** `buf_Play` clears `paused` (and ramps up from silence, as any start). Streams are untouched.
+

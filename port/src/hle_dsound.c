@@ -1001,11 +1001,18 @@ BUFFER(SetBufferData)
     return S_OK_;
 }
 
-/* Play(this, dwReserved1, dwReserved2, dwFlags): DSBPLAY_LOOPING = 1, DSBPLAY_FROMSTART = 2 */
+/* Play(this, dwReserved1, dwReserved2, dwFlags): DSBPLAY_LOOPING = 1, DSBPLAY_FROMSTART = 2.
+ * xboxrecomp: Play starts a paused voice. PoA pauses each one-shot voice once it has played (PauseEx(.., PAUSE) after
+ * its end) or to cut it short, and never resumes one (no Pause/PauseEx with DSBPAUSE_RESUME in a whole Hogwarts
+ * Express run); the next Play of that buffer is how it is used again. Left paused, that Play was silent, never ended
+ * and GetStatus said PLAYING for good, so the game's pool of one-shot buffers (181 made at level load) ran out of free
+ * ones: spell, door and hit sounds stopped a few minutes in, at any frame rate (play-test 2026-12-04, trace: every
+ * second Play of a buffer had no end). */
 BUFFER(Play)
 {
-    if (!v->playing || v->fading_out) v->has_gain = 0;  /* a start ramps up from silence */
+    if (!v->playing || v->fading_out || v->paused) v->has_gain = 0;  /* a start ramps up from silence */
     v->fading_out = 0;
+    v->paused = 0;
     v->playing = 1;
     v->looping = ARG(3) & 1;
     if (ARG(3) & 2) v->pos = 0;
