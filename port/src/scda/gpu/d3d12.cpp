@@ -2348,7 +2348,18 @@ D3D12_PRIMITIVE_TOPOLOGY_TYPE TopologyType(uint32_t topo) {
     }
 }
 
+// xboxrecomp: a draw that neither tests nor writes depth is not clipped at the near and far planes. PoA draws its
+// characters' shadow casters into a 256x256 target (0x0232F000 in a capture, tfactor 0x80000000, z test and write
+// off) through a projection whose depth runs well past [0, w] for most of the body: clipped there, only the slice of
+// the mesh inside the range was drawn, a one pixel ring around the body, and its shadow on the floor was thin moving
+// lines in place of the dark shape the console draws. RECOMP_DEPTH_CLIP=1 clips every draw again.
+static bool DepthClip(const PsoKey& k) {
+    static const bool always = [] { const char* e = std::getenv("RECOMP_DEPTH_CLIP"); return e && *e == '1'; }();
+    return always || k.zen || k.zwrite;
+}
+
 constexpr uint32_t kFillWireframe = 0x1B01;  // D3DFILL_WIREFRAME
+constexpr uint32_t kFillSolid = 0x1B02;      // D3DFILL_SOLID
 constexpr uint32_t kCullCw = 0x900;          // D3DCULL_CW
 
 void FillDepthStencilDesc(const PsoKey& k, D3D12_DEPTH_STENCIL_DESC& ds) {
@@ -2383,7 +2394,7 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
     d.RasterizerState.FrontCounterClockwise = k.ccw;
     d.RasterizerState.DepthBias = k.zbias;
     d.RasterizerState.SlopeScaledDepthBias = k.zslope;
-    d.RasterizerState.DepthClipEnable = TRUE;
+    d.RasterizerState.DepthClipEnable = DepthClip(k);
     d.RasterizerState.MultisampleEnable = k.msaa != 0;
     FillDepthStencilDesc(k, d.DepthStencilState);
     d.PrimitiveTopologyType = TopologyType(k.topo);
@@ -2404,7 +2415,7 @@ ComPtr<ID3D12PipelineState> D3D12Backend::CreatePipeline(const PsoKey& k, uint64
     if (gs) d.GS = {gs->GetBufferPointer(), gs->GetBufferSize()};
     // the bytecode's own checksum: another compiler's output for the same source is another pipeline
     auto sum = [](ID3DBlob* b) { return Hash(static_cast<const uint8_t*>(b->GetBufferPointer()) + 4, 16); };
-    uint64_t name = Hash(&h, sizeof(h), sum(vs) ^ sum(ps) * 3 ^ (gs ? sum(gs) * 5 : 0));
+    uint64_t name = Hash(&h, sizeof(h), sum(vs) ^ sum(ps) * 3 ^ (gs ? sum(gs) * 5 : 0) ^ (DepthClip(k) ? 0 : 0x5A));
     ComPtr<ID3D12PipelineState> pso = cache::LoadPipeline(name, d);
     if (pso) {
         RecordPipelineKey(k);
@@ -3337,6 +3348,7 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
             k.src, k.dst, k.zen, k.zfunc, k.zwrite, k.zbias, k.zslope, k.cull, k.wmask, c.pc[0][0], c.pc[0][1],
             c.pc[0][2], c.pc[0][3], s.rs[kRsTextureFactor], c.misc[1], c.misc[0], c.fog[0], c.fog[1], c.fog[2],
             c.fog[3], c.fog_color[0], c.fog_color[1], c.fog_color[2]);
+    if (k.fill != kFillSolid) fprintf(cap_, " fill %X", k.fill);
     if (s.caller) fprintf(cap_, " from %08X", s.caller);
     CaptureTextures(s, stages);
 }
