@@ -380,7 +380,7 @@ bool Enabled(const Row& row) {
     const Settings& s = Get();
     if (row.kind == Kind::Keys) return s.kbm;
     switch (row.id) {
-        case kCutsceneSkip: case kIntroSkip: return false;
+        case kIntroSkip: return false;
         case kVibrationStrength: return s.vibration;
         case kColorBlindStrength: return s.colorblind != kCbOff;
         default: return true;
@@ -411,7 +411,7 @@ const char* Note(const Row& row) {
                                     : "The controller is ignored while another window has the focus.";
         case kSneakPad: return "Harry sneaks with a gentle push of the stick; the toggle holds that pace.";
         case kMoveMode: return "Mouse wheel in game:  down  Sneak  <  Walk  <  Run  up";
-        case kCutsceneSkip: case kIntroSkip: return "Not working in this game yet";
+        case kIntroSkip: return "Not working in this game yet";
         case kQuitItem: return "A fifth row on the title menu that leaves to the desktop; from the title menu's next load.";
         case kDebugMenu:
             return "The developers' chapter and room select, which the front end asks for on its title screen.";

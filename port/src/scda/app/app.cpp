@@ -66,7 +66,7 @@ const Entry kEntries[] = {
     {"intro_skip", "RECOMP_INTRO_SKIP", Kind::Bool, FIELD(intro_skip), 0, 0,
      "the EA and Warner Bros. logo movies at start-up are left out; false as the Xbox (not working in this beta yet)"},
     {"cutscene_skip", "RECOMP_CUTSCENE_SKIP", Kind::Bool, FIELD(cutscene_skip), 0, 0,
-     "holding Start or Back for half a second fast-forwards a cutscene to its own end (muted, the picture held); false as the Xbox (not working in this beta yet)"},
+     "holding Start or Back for half a second fast-forwards a cutscene to its own end (muted, the picture held); false as the Xbox"},
     {"quit_item", "RECOMP_QUIT_ITEM", Kind::Bool, FIELD(quit_item), 0, 0,
      "the title menu has a fifth row, Quit Game, that leaves to the desktop; false as the Xbox (from the title menu's next load)"},
     {"cutscene_bars", nullptr, Kind::Bool, FIELD(cutscene_bars), 0, 0,
