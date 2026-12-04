@@ -142,6 +142,8 @@ static const Word kSettingsFe[] = {
     {314680, 345u, 260u},        /* 4CD38: frame 118, the four-row menu's Options: GotoFrame 345 (Xbox page) -> 260 */
     {322656, 150u, 153u},        /* 4EC60: Centre Screen chosen: PushData (0x96) -> Branch (0x99) ... */
     {322660, 1u, 30u},           /* 4EC64: ... +30: to 4EC86, the click, past removeListener (the page keeps its keys) */
+    {322664, 361484u, 117901063u}, /* 4EC68: ... the PushData's item pointer -> four Stop opcodes (07), never reached:
+                                  * the loader walks the code opcode by opcode, and a pointer there is no opcode */
     {322700, 361520u, 23600u},   /* 4EC8C: the click's argument "gui_mem::eAudioEvent_ACTION_4" (58430) -> the marker */
     {322704, 129u, 153u},        /* 4EC90: GotoFrame 762 (the Centre Screen page) -> Branch ... */
     {322708, 762u, 8u},          /* 4EC94: ... +8: to 4ECA0, the handler's end */
@@ -159,7 +161,7 @@ static const Text kSettingsFeText[] = {
 /* POA_IG_OPT.apt: the pause menu's four-row options page (frame 190, key handler at frame 235) */
 static const Word kSettingsOpt[] = {
     {198036, 277u, 190u},        /* 30594: Options on an Xbox: GotoFrame 277 (the three-row page) -> 190 */
-    {205000, 33031u, 33177u},    /* 324C8: Centre Screen chosen: Stop (07) -> Branch (99) ... */
+    {206024, 33031u, 33177u},    /* 324C8: Centre Screen chosen: Stop (07) -> Branch (99) ... */
     {206028, 362u, 38u},         /* 324CC: ... +38: to 324F6, the click, past GotoFrame 362 and removeListener */
     {206076, 220312u, 13936u},   /* 324FC: the click's argument (35C98) -> the marker at 3670 */
     {2624, 13280u, 13980u},      /* A40: character 61 (the row's text): its text -> "PC Settings" at 369C */
