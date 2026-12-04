@@ -229,12 +229,19 @@ void DrawFps() {
     dl->AddText(ImGui::GetFont(), sz, p, IM_COL32(255, 255, 80, 255), text);
 }
 
-// xboxrecomp: the pause menu's PC Settings page. PoA's menus are APT movies, so instead of a row in them (HP1/HP2's
-// hle_frontend.c) the pad's Back opens this page while the game is paused (hle_pause.c): the rows marked for the
-// game's own pages, under their tabs' headings, drawn over the paused game inside its centred 4:3 menu area.
+// xboxrecomp: the PC Settings page, as HP1/HP2's Settings pages: a list of sections (Gameplay, Graphics, Controls,
+// Accessibility), each with all of its F10 tab's value rows under their headings, drawn inside the game's centred 4:3
+// menu area. It opens from the PC Settings row of the title menu's and the pause menu's Options (hle_frontend.c), and
+// from the pad's Back on the pause menu (hle_pause.c).
 std::atomic<bool> g_page{false};
+std::atomic<int> g_page_where{0};    // 1 over the pause menu (closes when it does), 2 over the title menu
+std::atomic<int> g_page_ask{0};      // hle_frontend.c's row asks to open the page there (1 or 2)
+std::atomic<int> g_page_section{-1}; // the open section (index into kPageSections), -1 the list of sections
+std::atomic<int> g_page_section_sel{0};
 std::atomic<int> g_page_sel{0};
 std::atomic<int> g_page_keys{0};  // arrow keys / Enter / Esc from the window thread, as pad bits (kPad*)
+constexpr int kPageSections[] = {rows::kGameplay, rows::kGraphics, rows::kControls, rows::kAccessibility};
+constexpr int kSectionCount = int(sizeof kPageSections / sizeof kPageSections[0]);
 ImFont* g_page_font = nullptr;    // a book face for the page (Windows' Georgia), ImGui's own if it is missing
 
 ImFont* PageFont() { return g_page_font ? g_page_font : ImGui::GetFont(); }
@@ -247,23 +254,22 @@ struct PageItem {
     bool heading;
 };
 
-// the page's list: each game row the panel shows, a heading before each group that has one
-std::vector<PageItem> PageItems() {
+// a section's list: each value row its F10 tab shows, a heading before each group that has one
+std::vector<PageItem> PageItems(int section) {
     std::vector<PageItem> out;
-    for (int p = 0; p < rows::kPages; p++) {
-        size_t n = 0;
-        const rows::Row* list = rows::Page(p, &n);
-        const rows::Row* heading = nullptr;
-        for (size_t i = 0; i < n; i++) {
-            const rows::Row& r = list[i];
-            if (r.kind == rows::Kind::Heading) {
-                heading = &r;
-                continue;
-            }
-            if (!r.game || r.kind != rows::Kind::Value || !rows::Shown(r)) continue;
-            if (heading) out.push_back({*heading, true}), heading = nullptr;
-            out.push_back({r, false});
+    if (section < 0 || section >= kSectionCount) return out;
+    size_t n = 0;
+    const rows::Row* list = rows::Page(kPageSections[section], &n);
+    const rows::Row* heading = nullptr;
+    for (size_t i = 0; i < n; i++) {
+        const rows::Row& r = list[i];
+        if (r.kind == rows::Kind::Heading) {
+            heading = &r;
+            continue;
         }
+        if (r.kind != rows::Kind::Value || !rows::Shown(r)) continue;
+        if (heading) out.push_back({*heading, true}), heading = nullptr;
+        out.push_back({r, false});
     }
     return out;
 }
@@ -280,6 +286,13 @@ int PageMove(const std::vector<PageItem>& items, int sel, int dir) {
     return sel;
 }
 
+void OpenPage(int where) {
+    g_page_where = where;
+    g_page_section = -1;
+    g_page_keys = 0;
+    g_page = true;
+}
+
 void ClosePage() {
     g_page = false;
     g_page_keys = 0;
@@ -287,10 +300,26 @@ void ClosePage() {
 
 // the game thread, once per pad read: buttons pressed this read (with key repeat) act on the page
 void PageInput(uint16_t pressed) {
-    std::vector<PageItem> items = PageItems();
+    int section = g_page_section;
+    if (section < 0) {  // the list of sections: A or Right opens one, B or Back closes the page
+        int s = std::clamp(int(g_page_section_sel), 0, kSectionCount - 1);
+        if (pressed & (kPadB | kPadBack)) {
+            ClosePage();
+            return;
+        }
+        if (pressed & kPadUp) s = (s + kSectionCount - 1) % kSectionCount;
+        if (pressed & kPadDown) s = (s + 1) % kSectionCount;
+        g_page_section_sel = s;
+        if (pressed & (kPadA | kPadRight)) {
+            g_page_sel = 0;
+            g_page_section = s;
+        }
+        return;
+    }
+    std::vector<PageItem> items = PageItems(section);
     int sel = PageMove(items, g_page_sel, 0);
-    if (pressed & (kPadB | kPadBack)) {
-        ClosePage();
+    if (pressed & (kPadB | kPadBack)) {  // back to the list of sections
+        g_page_section = -1;
         return;
     }
     if (pressed & kPadUp) sel = PageMove(items, sel, -1);
@@ -332,7 +361,8 @@ void MenuArea(float* x0, float* w, float* h) {
 }
 
 void DrawPausePage() {
-    std::vector<PageItem> items = PageItems();
+    const int section = g_page_section;
+    std::vector<PageItem> items = PageItems(section);
     int sel = PageMove(items, g_page_sel, 0);
     float x0, aw, ah;
     MenuArea(&x0, &aw, &ah);
@@ -344,10 +374,30 @@ void DrawPausePage() {
     dl->AddRectFilled(p0, p1, IM_COL32(28, 22, 14, 236), r);
     dl->AddRect(p0, p1, IM_COL32(184, 152, 88, 255), r, 0, std::max(1.0f, ah / 360.0f));
     float title = ah / 16.0f, text = ah / 26.0f, small = ah / 34.0f, pad = aw * 0.04f;
-    const char* name = "PC Settings";
+    const char* name = section < 0 ? "PC Settings" : rows::PageName(kPageSections[section]);
     PageText(dl, title, ImVec2((p0.x + p1.x - PageTextWidth(title, name)) * 0.5f, p0.y + ah * 0.025f),
              IM_COL32(236, 214, 156, 255), name);
     float top = p0.y + ah * 0.025f + title * 1.35f;
+    if (section < 0) {  // the sections, centred and larger, as the game's own menus list their rows
+        int s = std::clamp(int(g_page_section_sel), 0, kSectionCount - 1);
+        float big = ah / 18.0f, gap = big * 1.7f, y0 = (p0.y + p1.y) * 0.5f - gap * float(kSectionCount) * 0.5f;
+        for (int i = 0; i < kSectionCount; i++) {
+            const char* label = rows::PageName(kPageSections[i]);
+            float w = PageTextWidth(big, label), y = y0 + gap * float(i);
+            if (i == s)
+                dl->AddRectFilled(ImVec2((p0.x + p1.x - w) * 0.5f - big, y - big * 0.15f),
+                                  ImVec2((p0.x + p1.x + w) * 0.5f + big, y + big * 1.15f), IM_COL32(120, 92, 40, 150), r);
+            PageText(dl, big, ImVec2((p0.x + p1.x - w) * 0.5f, y),
+                     i == s ? IM_COL32(255, 244, 214, 255) : IM_COL32(222, 204, 168, 255), label);
+        }
+        float hy = p1.y - small * 1.8f, hx = p0.x + pad;
+        hx += PagePill(dl, small, ImVec2(hx, hy), "A") + small * 0.4f;
+        PageText(dl, small, ImVec2(hx, hy + small * 0.15f), IM_COL32(236, 224, 196, 255), "Select");
+        hx += PageTextWidth(small, "Select") + small * 1.4f;
+        hx += PagePill(dl, small, ImVec2(hx, hy), "B") + small * 0.4f;
+        PageText(dl, small, ImVec2(hx, hy + small * 0.15f), IM_COL32(236, 224, 196, 255), "Back");
+        return;
+    }
     // the description and the hint take the bottom; the rows scroll to keep the chosen one in view
     float bottom = p1.y - small * 5.0f;
     float step = text * 1.32f;
@@ -516,6 +566,10 @@ void DrawUi() {
 // hle_input.c: the panel has the controller while it is open
 extern "C" int hppoa_MenuOpen(void) { return app::MenuOpen(); }
 
+// hle_frontend.c: the PC Settings row of a menu's Options was chosen (1 the pause menu's, 2 the title menu's); the page
+// opens at the next pad read
+extern "C" void app_OpenSettingsPage(int where) { app::g_page_ask = where; }
+
 // hle_input.c, port 0, after remapping, keyboard and mouse and the trainer: Back while paused opens the PC Settings
 // page, which then reads the pad here. A press that opens or closes the page, and anything held across it, stays
 // from the game until it is let go. (RECOMP_HLE_XINPUT=0 reads the pad elsewhere and has no page.)
@@ -540,12 +594,14 @@ extern "C" void hppoa_PausePad(uint16_t* buttons, uint8_t* analog, int16_t* thum
         last_repeat = now;
     }
     prev = b;
-    if (g_page && !hppoa_GamePaused()) ClosePage();
+    if (g_page && g_page_where == 1 && !hppoa_GamePaused()) ClosePage();
+    int ask = g_page_ask.exchange(0);
     if (!g_page) {
-        if (hppoa_GamePaused() && (pressed & kPadBack) && !g_open && !g_start) {
-            g_page = true;
+        int where = ask ? ask : hppoa_GamePaused() && (pressed & kPadBack) ? 1 : 0;
+        if (where && !g_open && !g_start) {
+            OpenPage(where);
             swallow = true;
-            std::fprintf(stderr, "[PAGE] PC Settings opened\n");
+            std::fprintf(stderr, "[PAGE] PC Settings opened over the %s menu\n", where == 1 ? "pause" : "title");
         }
     } else {
         pressed |= uint16_t(g_page_keys.exchange(0));
