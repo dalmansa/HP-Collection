@@ -4,8 +4,8 @@
  * held (a frame every quarter of a second shows how far it got). Nothing in the cutscene is left out: its scripts,
  * speech and camera all run as they would, only faster, so whatever the cutscene sets up is set up.
  *
- * What counts as a cutscene is title state: Philosopher's Stone used its letterbox bars. PoA's equivalent is not found
- * yet (docs/bringup.md), so cutscene() is always false and the fast-forward never starts.
+ * What counts as a cutscene is title state: Philosopher's Stone used its letterbox bars, PoA its cutscene player's
+ * current cutscene (cutscene() below).
  *
  * The clock: sub_00195129 is XAPI's QueryPerformanceCounter (an rdtsc). It runs SKIP_SCALE times as fast while
  * fast-forwarding, so each frame steps the logic that many times further; the DirectSound mixer (hle_dsound.c) mixes
@@ -36,9 +36,12 @@ static volatile LONG g_scale = 1;
 
 int hppoa_FastForward(void) { return (int)g_scale; }
 
+/* PoA's cutscene player is a singleton at 0x365EA8 (sub_000616A0 makes it on first use, guard bit 1 of [0x365F48]);
+ * +0x8C is the cutscene playing, 0 when none. The FSCommand SkipCutscene (sub_0001FB90, table at 0x30EF28) skips
+ * through sub_00061520, which acts only when +0x8C is set (and the cutscene is skippable, +0x99, unless forced). */
 static int cutscene(void)
 {
-    return 0;  /* PoA's cutscene state: not found yet */
+    return (MEM8(0x00365F48) & 1) && MEM32(0x00365EA8 + 0x8C) != 0;
 }
 
 /* hle_input.c, port 0's pad as the game reads it: the hold that starts the fast-forward, and its end */
@@ -47,6 +50,15 @@ void hppoa_SkipPad(const XBOX_GAMEPAD *g)
     static DWORD held_since, ff_since, ended;
     static int held;
     DWORD now = GetTickCount();
+    {   /* [CUTSCENE] when one starts and ends, for checking the state against what is on screen */
+        static int was;
+        int is = cutscene();
+        if (is != was) {
+            was = is;
+            fprintf(stderr, "[CUTSCENE] %s (%08X, skippable %u)\n", is ? "starts" : "ends",
+                    (unsigned)MEM32(0x00365EA8 + 0x8C), (unsigned)MEM8(0x00365EA8 + 0x99));
+        }
+    }
     /* the next part of a cutscene that came in two (a moment of no cutscene between its shots) */
     if (g_scale == 1 && ended && now - ended < RESUME_MS && cutscene() && app_CutsceneSkip()) {
         ended = 0;

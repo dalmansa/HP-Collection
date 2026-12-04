@@ -197,6 +197,22 @@
    "why": "Identical instruction at 0x0002031A calls through the BSS pointer. All section layouts and stored section bytes are identical in USA and EUR."
   },
   {
+   "from": "0x00365EA8",
+   "to": "0x00365EA8",
+   "kind": "data",
+   "name": "cutscene player",
+   "confidence": "high",
+   "why": "Identical getter sub_000616A0 constructs and returns this BSS object (mov eax, 0x365EA8 at 0x000616EE). All section layouts and stored section bytes are identical in USA and EUR."
+  },
+  {
+   "from": "0x00365F48",
+   "to": "0x00365F48",
+   "kind": "data",
+   "name": "cutscene player guard",
+   "confidence": "high",
+   "why": "Identical getter sub_000616A0 tests and sets bit 0 of this BSS word (0x000616A9, 0x000616C7). All section layouts and stored section bytes are identical in USA and EUR."
+  },
+  {
    "from": "0x0038BA6C",
    "to": "0x0038BA6C",
    "kind": "data",
