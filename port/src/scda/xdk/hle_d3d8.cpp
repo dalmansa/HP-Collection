@@ -49,6 +49,7 @@ recomp_func_t recomp_lookup(uint32_t xbox_va);
 void xbox_SetVblankHook(void (*fn)(void));  // kernel_bridge.c
 uint32_t xbox_Nv2aVblankCount(void);
 int hppoa_FastForward(void);  // hle_skip.c: a cutscene fast-forwarding (1 when not)
+int app_TvGamma(void);        // app.cpp: tv_gamma
 }
 
 using namespace kernel;
@@ -587,12 +588,51 @@ HLE(00267460, 1) {
     return 0;
 }
 
+// xboxrecomp: PoA's two gamma ramps. Renderer init (sub_000313A0, from 0x00034A2F) sets 0x2CB728 on an NTSC console
+// (XGetVideoStandard 1 or 2: display+0x3078 = 1, which also makes its frame floor 30 fps) and 0x2CB428 on PAL. The
+// NTSC ramp lifts the shadows (16 -> 25, 64 -> 68) and holds the top back (224 -> 203, blue 188); the PAL one is an
+// S-curve (64 -> 55, 192 -> 200). The port reports an NTSC console for 60 Hz (kernel_xbox.c XC_FACTORY_AV_REGION),
+// so every disc got the NTSC ramp: a PAL disc looked washed out against its console. tv_gamma picks the ramp: the
+// disc's region's (its certificate's game region, +0xA0: 4 alone is PAL), NTSC, PAL or none.
+namespace {
+constexpr uint32_t kRampNtsc = 0x002CB728, kRampPal = 0x002CB428;
+uint32_t g_ramp_asked = 0;  // the ramp the title set, 0 none yet
+int g_ramp_choice = -1;
+
+void SendRamp() {
+    const int choice = app_TvGamma();
+    g_ramp_choice = choice;
+    uint32_t src = g_ramp_asked;
+    if (src == kRampNtsc || src == kRampPal) {
+        bool pal = choice == 2;
+        if (choice == 0) {
+            uint32_t region = R32(R32(0x00010118) + 0xA0);
+            pal = (region & 3) == 0;
+        }
+        src = pal ? kRampPal : kRampNtsc;
+    }
+    uint8_t ramp[768];
+    if (choice == 3) {
+        for (int c = 0; c < 3; c++)
+            for (int i = 0; i < 256; i++) ramp[c * 256 + i] = uint8_t(i);
+    } else {
+        std::memcpy(ramp, HostPtr(src), 768);
+    }
+    static uint32_t logged = ~0u;
+    if (logged != (src ^ uint32_t(choice))) {
+        logged = src ^ uint32_t(choice);
+        std::fprintf(stderr, "[GAMMA] the title set %08X, tv_gamma %d: %s\n", g_ramp_asked, choice,
+                     choice == 3 ? "no ramp" : src == kRampPal ? "PAL ramp" : src == kRampNtsc ? "NTSC ramp" : "the title's");
+    }
+    if (g_backend) g_backend->SetGamma(ramp);
+}
+}  // namespace
+
 // D3DDevice_SetGammaRamp(flags, ramp): 3 x 256 bytes, red, green, blue (SCDA)
 HLE(00267230, 2) {
-    uint8_t ramp[768];
-    std::memcpy(ramp, HostPtr(A(1)), 768);
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    if (g_backend) g_backend->SetGamma(ramp);
+    g_ramp_asked = A(1);
+    SendRamp();
     return 0;
 }
 
@@ -749,6 +789,10 @@ void RestoreTargets() {
 }  // namespace
 
 HLE(0026A610, 1) {
+    if (g_ramp_asked && g_ramp_choice != app_TvGamma()) {  // F10 changed tv_gamma
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        SendRamp();
+    }
     uint32_t flags = A(0) ? A(0) : 5;
     bool show_front = false;
     if (g_copy_swap) {

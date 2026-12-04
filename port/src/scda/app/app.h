@@ -58,6 +58,10 @@ struct Settings {
     uint32_t render_max_height = 1080; // RECOMP_RENDER_MAX_HEIGHT, 0 no cap
     uint32_t brightness = 50;          // 0 to 100, 50 each leaves the picture alone
     uint32_t contrast = 50;
+    // xboxrecomp: which of the game's two gamma ramps (hle_d3d8.cpp SetGammaRamp): 0 the disc's region's TV, 1 the
+    // NTSC TV ramp, 2 the PAL TV ramp, 3 none. The port reports an NTSC console for 60 Hz, so the game picked the
+    // NTSC ramp (lifted shadows) on every disc
+    uint32_t tv_gamma = 0;
     bool fps_counter = false;
     bool vsync = true;                 // RECOMP_VSYNC
     bool intro_skip = true;            // xboxrecomp: the start-up logo movies are left out (hle_video.c)

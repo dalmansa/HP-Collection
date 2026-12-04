@@ -20,7 +20,7 @@ namespace {
 // a row's setting
 enum Id {
     kDisplayMode, kResolution, kAspect, kFps, kVsync, kInternal, kRenderScale, kMaxHeight, kMsaa, kSmaa, kAniso,
-    kBrightness, kContrast, kFpsCounter, kSpeakers, kKbm, kMouseSensitivity,
+    kBrightness, kContrast, kTvGamma, kFpsCounter, kSpeakers, kKbm, kMouseSensitivity,
     kMouseInvertY, kMoveMode, kPaceSneak, kPaceWalk, kController, kBackgroundPad, kDeadzoneLeft, kSensitivityLeft,
     kDeadzoneRight, kCameraSpeed, kInvertX, kInvertY, kSneakPad, kVibration, kVibrationStrength, kCutsceneSkip, kIntroSkip,
     kCutsceneBars, kColorBlind, kColorBlindStrength, kDebugLogs, kDebugMenu, kIds
@@ -49,6 +49,8 @@ const char* const kInternalNames[] = {"Follow window", "480 (Xbox, 1x)", "720 (1
                                       "1080 (2.25x)",  "1440 (3x)",      "1920 (4x)",  "2160 (4.5x, 4K)"};
 constexpr uint32_t kSpeakers_[] = {2, 6};
 const char* const kSpeakerNames[] = {"Stereo", "5.1 surround"};
+constexpr uint32_t kTvGamma_[] = {0, 1, 2, 3};
+const char* const kTvGammaNames[] = {"Disc's region", "NTSC TV", "PAL TV", "Off"};
 constexpr uint32_t kColorBlind_[] = {kCbOff, kCbProtanopia, kCbDeuteranopia, kCbTritanopia};
 const char* const kColorBlindNames[] = {"Off", "Protanopia (red-weak)", "Deuteranopia (green-weak)",
                                         "Tritanopia (blue-weak)"};
@@ -85,6 +87,7 @@ const Def kDefs[kIds] = {
     /* kAniso */ List(&S::aniso, kAniso_, kAnisoNames),
     /* kBrightness */ Range(&S::brightness, 0, 100, 5),
     /* kContrast */ Range(&S::contrast, 0, 100, 5),
+    /* kTvGamma */ List(&S::tv_gamma, kTvGamma_, kTvGammaNames),
     /* kFpsCounter */ Flag(&S::fps_counter),
     /* kSpeakers */ List(&S::speakers, kSpeakers_, kSpeakerNames),
     /* kKbm */ Flag(&S::kbm),
@@ -137,6 +140,7 @@ const Row kGraphicsRows[] = {
     Head("Picture"),
     Val(kBrightness, "Brightness", true),
     Val(kContrast, "Contrast"),
+    Val(kTvGamma, "TV gamma"),
     Val(kFpsCounter, "FPS counter", true),
 };
 const Row kAudioRows[] = {
