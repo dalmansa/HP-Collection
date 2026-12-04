@@ -84,6 +84,8 @@ set(GAME_SOURCES
     src/hle_skip.c
     # The developers' debug menu, allowed by hppoa.toml debug_menu (off = Xbox).
     src/hle_debug.c
+    # The title menu's Quit Game row (hppoa.toml quit_item; false = Xbox).
+    src/hle_frontend.c
     src/hle_pause.c
     src/profiler.c
     # Direct3D 8 on a host D3D12 renderer, ported from SCDA-XBERecomp
@@ -96,6 +98,7 @@ set(GAME_SOURCES
     #   --exclude-manual port/src/hle_xapi.c
     #   --exclude-manual port/src/hle_trainer.c
     #   --exclude-manual port/src/hle_skip.c
+    #   --exclude-manual port/src/hle_frontend.c
     #   --exclude-manual port/src/scda/xdk/hle_d3d8.cpp
     # Add game-specific sources here, e.g.:
     # src/asset_loader.c

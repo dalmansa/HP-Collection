@@ -23,7 +23,7 @@ enum Id {
     kBrightness, kContrast, kTvGamma, kFpsCounter, kSpeakers, kKbm, kMouseSensitivity,
     kMouseInvertY, kMoveMode, kPaceSneak, kPaceWalk, kController, kBackgroundPad, kDeadzoneLeft, kSensitivityLeft,
     kDeadzoneRight, kCameraSpeed, kInvertX, kInvertY, kSneakPad, kVibration, kVibrationStrength, kCutsceneSkip, kIntroSkip,
-    kCutsceneBars, kColorBlind, kColorBlindStrength, kDebugLogs, kDebugMenu, kIds
+    kCutsceneBars, kQuitItem, kColorBlind, kColorBlindStrength, kDebugLogs, kDebugMenu, kIds
 };
 
 // how a row's value reads and steps: an on / off flag, a list of choices, or a range; the display mode, aspect ratio
@@ -110,6 +110,7 @@ const Def kDefs[kIds] = {
     /* kCutsceneSkip */ Flag(&S::cutscene_skip),
     /* kIntroSkip */ Flag(&S::intro_skip),
     /* kCutsceneBars */ Flag(&S::cutscene_bars),
+    /* kQuitItem */ Flag(&S::quit_item),
     /* kColorBlind */ List(&S::colorblind, kColorBlind_, kColorBlindNames),
     /* kColorBlindStrength */ Range(&S::colorblind_strength, 0, 100, 10, "%"),
     /* kDebugLogs */ Flag(&S::debug_logs),
@@ -175,6 +176,8 @@ const Row kGameplayRows[] = {
     Val(kCutsceneSkip, "Cutscene fast-forward", true),
     Val(kIntroSkip, "Skip start-up logos", true),
     Val(kCutsceneBars, "Cutscene bars (16:9)", true),
+    Head("Menus"),
+    Val(kQuitItem, "Quit Game in the title menu"),
 };
 const Row kAccessibilityRows[] = {
     Head("Colour blindness"),
@@ -409,6 +412,7 @@ const char* Note(const Row& row) {
         case kSneakPad: return "Harry sneaks with a gentle push of the stick; the toggle holds that pace.";
         case kMoveMode: return "Mouse wheel in game:  down  Sneak  <  Walk  <  Run  up";
         case kCutsceneSkip: case kIntroSkip: return "Not working in this game yet";
+        case kQuitItem: return "A fifth row on the title menu that leaves to the desktop; from the title menu's next load.";
         case kDebugMenu:
             return "The developers' chapter and room select, which the front end asks for on its title screen.";
         case kColorBlind: return "Shifts the colours a colour-blind player confuses toward ones they can tell apart.";
