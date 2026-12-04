@@ -44,6 +44,27 @@ static int cutscene(void)
     return (MEM8(0x00365F48) & 1) && MEM32(0x00365EA8 + 0x8C) != 0;
 }
 
+int hppoa_InCutscene(void) { return cutscene(); }
+
+/* A level that opens on a cutscene starts it before its last packages load: [CUTSCENE] starts, then one 5 s frame
+ * (the load, 0.1 s on the game's clock, which steps at most 100 ms) behind the loading screen. The mixer kept playing
+ * through that frame and the cutscene's first line was heard seconds ahead of its picture until the next line put
+ * it right (user, 2026-12-04, the Hogwarts Express). While a cutscene is set and the game's frame is that late, the
+ * voices hold where they are (hle_dsound.c) and go on with the picture. hle_video.c's frame timer tick stamps the
+ * frames. */
+#define HOLD_AFTER_MS   250u
+static volatile LONG g_frame_ms;
+
+void hppoa_FrameTick(void) { InterlockedExchange(&g_frame_ms, (LONG)GetTickCount()); }
+
+#define HOLD_MAX_MS     20000u  /* a load that waited on the voices would never end: they go on after this */
+
+int hppoa_AudioHeld(void)
+{
+    DWORD f = (DWORD)g_frame_ms, now = GetTickCount();
+    return f && now - f > HOLD_AFTER_MS && now - f < HOLD_MAX_MS && cutscene();
+}
+
 /* hle_input.c, port 0's pad as the game reads it: the hold that starts the fast-forward, and its end */
 void hppoa_SkipPad(const XBOX_GAMEPAD *g)
 {
@@ -55,7 +76,7 @@ void hppoa_SkipPad(const XBOX_GAMEPAD *g)
         int is = cutscene();
         if (is != was) {
             was = is;
-            fprintf(stderr, "[CUTSCENE] %s (%08X, skippable %u)\n", is ? "starts" : "ends",
+            fprintf(stderr, "[CUTSCENE] t=%lu %s (%08X, skippable %u)\n", (unsigned long)now, is ? "starts" : "ends",
                     (unsigned)MEM32(0x00365EA8 + 0x8C), (unsigned)MEM8(0x00365EA8 + 0x99));
         }
     }

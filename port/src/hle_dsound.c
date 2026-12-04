@@ -599,6 +599,7 @@ static unsigned g_dry, g_clipped, g_mixed;
 static DWORD g_report_ms;
 
 extern int hppoa_FastForward(void);  /* hle_skip.c: 1, or how many times as fast a cutscene runs */
+extern int hppoa_AudioHeld(void);    /* hle_skip.c: a cutscene waits on its level's load */
 
 static DWORD WINAPI mixer_thread(LPVOID unused)
 {
@@ -649,7 +650,18 @@ static DWORD WINAPI mixer_thread(LPVOID unused)
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&next);
     for (;;) {
-        render(mix, MIX_FRAMES);
+        /* a level's opening cutscene while its last packages load: the voices wait for the picture (hle_skip.c) */
+        static int held;
+        static DWORD held_ms;
+        int hold = hppoa_AudioHeld();
+        if (hold != held) {
+            held = hold;
+            if (hold) held_ms = GetTickCount();
+            else fprintf(stderr, "[DSOUND] voices held %lu ms while the cutscene's level loaded\n",
+                         (unsigned long)(GetTickCount() - held_ms));
+        }
+        if (hold) memset(mix, 0, sizeof(float) * MIX_FRAMES * g_oc);
+        else render(mix, MIX_FRAMES);
         /* a cutscene fast-forwarding: the voices move on as many blocks as its clock, and nothing is heard */
         for (int k = hppoa_FastForward(); k > 1; k--) render(mix, MIX_FRAMES);
         if (hppoa_FastForward() > 1) memset(mix, 0, sizeof(float) * MIX_FRAMES * g_oc);

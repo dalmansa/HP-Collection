@@ -195,7 +195,17 @@ void sub_001A7450(void)
         static ULONGLONG real0;
         static uint32_t game0, frames0, steps;
         ULONGLONG now = GetTickCount64();
+        extern void hppoa_FrameTick(void);
+        hppoa_FrameTick();
         if (MEM32(t + 4) - before == 100) steps++;
+        {   /* [HITCH] a frame the clock could not follow (over 100 ms), with the real time it took */
+            static ULONGLONG last;
+            extern int hppoa_InCutscene(void);
+            if (last && now - last > 100)
+                fprintf(stderr, "[HITCH] t=%llu frame %llu ms, game clock +%u ms%s\n", now, now - last,
+                        MEM32(t + 4) - before, hppoa_InCutscene() ? " (cutscene)" : "");
+            last = now;
+        }
         if (!real0 || now - real0 >= 10000) {
             if (real0)
                 fprintf(stderr, "[CLOCK] floor %u ms: %u frames, game %u ms in %llu real ms (x%.2f), %u steps of 100 ms\n", ours,
