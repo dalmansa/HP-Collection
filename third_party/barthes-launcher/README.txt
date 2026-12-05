@@ -1,0 +1,1 @@
+Barthes Launcher, https://github.com/Barthes-Recompiled/Barthes-Launcher at ac7376c (MIT, LICENSE here). games.cpp/games.h are changed for the collection (a fourth game, collection.ini, SHA-1 checks for discs without file lists, the running game's handle); the other files are as they were.

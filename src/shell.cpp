@@ -3,8 +3,13 @@
 // opens as a child filling it (src/video/fb_present.c of each port). When the game's process ends, the menu
 // comes back. Nothing from the games is in here: every shape is drawn, the text uses Windows' own fonts.
 //
-// collection.exe [--windowed] [--shot out.png [selected]]
-// collection.ini beside the exe: [game1]..[game4] with title, subtitle and exe (relative to the ini or absolute).
+// Installing, adding the player's discs and updates come from the Barthes Launcher's modules
+// (third_party/barthes-launcher, MIT): each game lives in games\<id>\ beside the exe (or the folder= collection.ini
+// gives it), its build comes from its GitHub releases, its disc image is unpacked into its game\ folder.
+//
+// collection.exe [--windowed] [--shot out.png [selected [welcome|update]]] [--identify image out.txt]
+//                [--releases out.txt]
+// collection.ini beside the exe: [hp1] [hp2] [hp3] [gof] (folder=, release_project=) and [collection].
 
 #ifndef UNICODE
 #define UNICODE
@@ -16,21 +21,25 @@
 #include <wincodec.h>
 #include <xinput.h>
 #include <mmsystem.h>
+#include <shobjidl.h>
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <string>
 #include <vector>
+
+#include "../third_party/barthes-launcher/games.h"
 
 namespace {
 
 constexpr float kW = 1920.0f, kH = 1080.0f;  // design size, scaled to the window
 constexpr float kPi = 3.14159265f;
+constexpr const char* kVersion = "0.2.0";  // the collection's own version, against its releases
 
 struct Game {
-    std::wstring numeral, title, subtitle, exe;
-    bool found = false;
+    std::wstring numeral, title, subtitle;
 };
 
 template <class T> void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
@@ -45,42 +54,38 @@ std::wstring ExeDir() {
     return s.substr(0, s.find_last_of(L"\\/") + 1);
 }
 
-std::wstring Absolute(const std::wstring& base, const std::wstring& path) {
-    if (path.size() > 1 && (path[1] == L':' || (path[0] == L'\\' && path[1] == L'\\'))) return path;
-    wchar_t full[MAX_PATH];
-    GetFullPathNameW((base + path).c_str(), MAX_PATH, full, nullptr);
-    return full;
+std::wstring IniFile() { return ExeDir() + L"collection.ini"; }
+
+std::wstring IniRead(const wchar_t* sec, const wchar_t* key, const wchar_t* def = L"") {
+    wchar_t buf[1024];
+    GetPrivateProfileStringW(sec, key, def, buf, 1024, IniFile().c_str());
+    return buf;
 }
 
-std::vector<Game> LoadGames() {
-    const std::wstring dir = ExeDir(), ini = dir + L"collection.ini";
-    struct Def { const wchar_t *num, *title, *sub, *exe; };
-    static const Def defs[4] = {
-        {L"I", L"La Piedra Filosofal", L"Primer curso", L"games\\hp1\\hpps.exe"},
-        {L"II", L"La Cámara Secreta", L"Segundo curso", L"games\\hp2\\hpcos.exe"},
-        {L"III", L"El Prisionero de Azkaban", L"Tercer curso", L"games\\hp3\\hppoa.exe"},
-        {L"IV", L"El Cáliz de Fuego", L"Cuarto curso", L"games\\gof\\hppoa.exe"},
-    };
-    const bool fresh = GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
-    std::vector<Game> games;
-    for (int i = 0; i < 4; i++) {
-        wchar_t sec[16], buf[MAX_PATH];
-        swprintf(sec, 16, L"game%d", i + 1);
-        if (fresh) {
-            WritePrivateProfileStringW(sec, L"title", defs[i].title, ini.c_str());
-            WritePrivateProfileStringW(sec, L"subtitle", defs[i].sub, ini.c_str());
-            WritePrivateProfileStringW(sec, L"exe", defs[i].exe, ini.c_str());
-        }
-        Game g;
-        g.numeral = defs[i].num;
-        GetPrivateProfileStringW(sec, L"title", defs[i].title, buf, MAX_PATH, ini.c_str()), g.title = buf;
-        GetPrivateProfileStringW(sec, L"subtitle", defs[i].sub, buf, MAX_PATH, ini.c_str()), g.subtitle = buf;
-        GetPrivateProfileStringW(sec, L"exe", defs[i].exe, buf, MAX_PATH, ini.c_str()), g.exe = Absolute(dir, buf);
-        g.found = GetFileAttributesW(g.exe.c_str()) != INVALID_FILE_ATTRIBUTES;
-        games.push_back(g);
-    }
-    return games;
+void IniWrite(const wchar_t* sec, const wchar_t* key, const std::wstring& v) {
+    WritePrivateProfileStringW(sec, key, v.c_str(), IniFile().c_str());
 }
+
+// the four volumes, in games.cpp's order (hp1, hp2, hp3, gof)
+std::vector<Game> LoadGames() {
+    static const Game defs[4] = {
+        {L"I", L"La Piedra Filosofal", L"Primer curso"},
+        {L"II", L"La Cámara Secreta", L"Segundo curso"},
+        {L"III", L"El Prisionero de Azkaban", L"Tercer curso"},
+        {L"IV", L"El Cáliz de Fuego", L"Cuarto curso"},
+    };
+    games_Load();
+    games_RefreshAll();
+    return std::vector<Game>(defs, defs + std::min(4, games_Count()));
+}
+
+// a game that Play can start: its build, its disc, and the disc is its own
+bool Ready(int i) {
+    const GameState& s = games_State(i);
+    return s.installed && s.has_disc && !s.wrong_game;
+}
+
+bool Busy(int i) { return games_Job().running && games_Job().game == i; }
 
 // ---------------------------------------------------------------------------------------------------------------
 // sounds: made here, in the manner of the era's menu blips and chimes
@@ -136,14 +141,14 @@ struct Res {
     ID2D1RadialGradientBrush* moon = nullptr;
     ID2D1LinearGradientBrush* bar = nullptr;      // selection band, horizontal
     IDWriteTextFormat *head = nullptr, *title = nullptr, *row = nullptr, *sub = nullptr, *num = nullptr,
-                      *hint = nullptr, *btn = nullptr, *small = nullptr;
+                      *hint = nullptr, *btn = nullptr, *small = nullptr, *para = nullptr, *line = nullptr;
     ID2D1PathGeometry* castle = nullptr;
     std::vector<D2D1_RECT_F> windows;            // lit castle windows
 
     void Release() {
         SafeRelease(solid), SafeRelease(ink), SafeRelease(gold), SafeRelease(sky), SafeRelease(glow), SafeRelease(moon), SafeRelease(bar);
         SafeRelease(head), SafeRelease(title), SafeRelease(row), SafeRelease(sub), SafeRelease(num);
-        SafeRelease(hint), SafeRelease(btn), SafeRelease(small), SafeRelease(castle);
+        SafeRelease(hint), SafeRelease(btn), SafeRelease(small), SafeRelease(para), SafeRelease(line), SafeRelease(castle);
     }
 };
 
@@ -234,6 +239,9 @@ void MakeRes(ID2D1RenderTarget* rt, Res& r) {
     r.hint = Font(28, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING);
     r.btn = Font(24, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
     r.small = Font(22, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_TEXT_ALIGNMENT_CENTER);
+    r.para = Font(30, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+    r.line = Font(24, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_TEXT_ALIGNMENT_LEADING);
+    if (r.line) r.line->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     MakeCastle(r);
 }
 
@@ -245,6 +253,9 @@ struct State {
     float t = 0;
     std::vector<Mote> motes;
     std::wstring status;     // a line under the panel
+    enum { kNone, kWelcome, kSelfUpdate } overlay = kNone;
+    std::wstring update_version;  // the collection's newer release, for kSelfUpdate
+    bool queued[8] = {};          // a job waits for the game (a folder of discs added at once)
 };
 
 void Glow(ID2D1RenderTarget* rt, Res& r, float x, float y, float radius, float alpha) {
@@ -327,6 +338,80 @@ void Button(ID2D1RenderTarget* rt, Res& r, float x, float y, uint32_t color, con
     rt->DrawText(letter, 1, r.btn, D2D1::RectF(x - 21, y - 22, x + 21, y + 20), r.solid);
 }
 
+// a small dark pill with a word, the console's Back and Start buttons
+float Pill(ID2D1RenderTarget* rt, Res& r, float x, float y, const wchar_t* word) {
+    const float w = 22.0f + 13.0f * float(wcslen(word));
+    r.solid->SetColor(Rgb(0x000000, 0.6f));
+    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + 2, y - 13, x + w + 2, y + 17), 15, 15), r.solid);
+    r.solid->SetColor(Rgb(0x2a2c33));
+    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y - 15, x + w, y + 15), 15, 15), r.solid);
+    r.solid->SetColor(Rgb(0xc8c8d0, 0.8f));
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y - 15, x + w, y + 15), 15, 15), r.solid, 1.2f);
+    r.solid->SetColor(Rgb(0xffffff));
+    rt->DrawText(word, UINT32(wcslen(word)), r.btn, D2D1::RectF(x, y - 16, x + w, y + 14), r.solid);
+    return w;
+}
+
+// what a volume's row says under its title; warn: something is missing
+std::wstring RowLine(const State& st, int i, bool* warn) {
+    const GameState& s = games_State(i);
+    *warn = false;
+    if (Busy(i)) {
+        std::string line;
+        games_JobProgress(line);
+        return Widen(line);
+    }
+    if (st.queued[i]) return L"En cola…";
+    *warn = true;
+    if (!s.installed) {
+        if (s.has_release) return L"Sin instalar · A descarga la versión " + Widen(s.release.version);
+        if (!s.release_checked) return L"Sin instalar · buscando la última versión…";
+        if (!s.release_error.empty()) return L"Sin instalar · no se pudo consultar GitHub";
+        return L"Sin instalar · aún no hay una versión publicada";
+    }
+    if (s.wrong_game) return L"Su carpeta tiene el disco de otro juego · X para cambiarlo";
+    if (!s.has_disc) return L"Falta tu disco · A para elegir su imagen .iso";
+    if (games_BuildMismatch(i))
+        return L"Esta versión es para el disco " + Widen(s.build_edition) + L" · Y instala la de tu disco";
+    *warn = false;
+    if (games_UpdateAvailable(i)) return st.games[i].subtitle + L" · versión " + Widen(s.release.version) + L" disponible (Y)";
+    return st.games[i].subtitle;
+}
+
+void DrawOverlay(ID2D1RenderTarget* rt, Res& r, const State& st) {
+    r.solid->SetColor(Rgb(0x000000, 0.6f));
+    rt->FillRectangle(D2D1::RectF(-400, -400, kW + 400, kH + 400), r.solid);
+    const float x0 = 460, x1 = 1460, y0 = 300, y1 = 880;
+    r.solid->SetColor(Rgb(0x070910));  // the menu's panel must not show through this one
+    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, y0, x1, y1), 14, 14), r.solid);
+    Frame(rt, r, x0, y0, x1, y1);
+    std::wstring head, body, yes, no;
+    if (st.overlay == State::kWelcome) {
+        head = L"Bienvenido a la colección";
+        body = L"Para jugar necesitas tus propios discos de Xbox. Elige la carpeta donde guardas sus imágenes "
+               L"(.iso): la colección reconocerá cada juego, descargará su versión y lo dejará todo preparado.\n\n"
+               L"Más tarde puedes añadir un disco con X, o buscar en otra carpeta con Back.";
+        yes = L"Elegir carpeta", no = L"Más tarde";
+    } else {
+        head = L"Nueva versión de la colección";
+        body = L"Está disponible la versión " + st.update_version + L" (tienes la " + Widen(kVersion) +
+               L"). Tus juegos, discos y partidas no se tocan.";
+        yes = L"Actualizar ahora", no = L"Más tarde";
+    }
+    r.gold->SetStartPoint(D2D1::Point2F(0, y0 + 40)), r.gold->SetEndPoint(D2D1::Point2F(0, y0 + 100));
+    if (r.row) r.row->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    FancyText(rt, r, head, r.row, D2D1::RectF(x0 + 40, y0 + 40, x1 - 40, y0 + 110), r.gold, 0.8f, 3);
+    if (r.row) r.row->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    r.solid->SetColor(Rgb(0xe8d8b0));
+    rt->DrawText(body.c_str(), UINT32(body.size()), r.para, D2D1::RectF(x0 + 70, y0 + 140, x1 - 70, y1 - 130), r.solid);
+    const float hy = y1 - 70;
+    Button(rt, r, 740, hy, 0x3fa234, L"A");
+    r.solid->SetColor(Rgb(0xe8d8b0));
+    rt->DrawText(yes.c_str(), UINT32(yes.size()), r.hint, D2D1::RectF(772, hy - 22, 1010, hy + 20), r.solid);
+    Button(rt, r, 1050, hy, 0xc8302a, L"B");
+    rt->DrawText(no.c_str(), UINT32(no.size()), r.hint, D2D1::RectF(1082, hy - 22, 1300, hy + 20), r.solid);
+}
+
 void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
     const D2D1_SIZE_F size = rt->GetSize();
     const float sc = std::min(size.width / kW, size.height / kH);
@@ -337,6 +422,9 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
         rt->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc) * D2D1::Matrix3x2F::Translation(ox, oy));
         r.solid->SetColor(Rgb(0xc8a35a, 0.5f + 0.3f * std::sin(st.t * 3)));
         rt->DrawText(L"Cargando…", 9, r.small, D2D1::RectF(0, kH - 140, kW, kH - 100), r.solid);
+        static const wchar_t kHint[] = L"Mantén Back + Start para volver a la colección";
+        r.solid->SetColor(Rgb(0xc8a35a, 0.45f));
+        rt->DrawText(kHint, UINT32(wcslen(kHint)), r.small, D2D1::RectF(0, kH - 95, kW, kH - 55), r.solid);
         return;
     }
     rt->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc) * D2D1::Matrix3x2F::Translation(ox, oy));
@@ -410,7 +498,7 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
 
     for (int i = 0; i < int(st.games.size()); i++) {
         const Game& g = st.games[i];
-        const bool on = i == st.sel;
+        const bool on = i == st.sel, found = Ready(i);
         const float y = py0 + 40 + rowh * i, mx = px0 + 110, my = y + rowh / 2;
         const float pulse = on ? 0.5f + 0.5f * std::sin(t * 4) : 0;
         // the medallion with the volume's numeral
@@ -418,7 +506,7 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
         r.solid->SetColor(Rgb(0x0b0d16));
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), 44, 44), r.solid);
         r.gold->SetStartPoint(D2D1::Point2F(0, my - 44)), r.gold->SetEndPoint(D2D1::Point2F(0, my + 44));
-        if (g.found) {
+        if (found) {
             rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), 44, 44), r.gold, on ? 4.0f : 2.5f);
             r.solid->SetColor(Rgb(0xc8902f, 0.7f));
             rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), 37, 37), r.solid, 1.0f);
@@ -427,7 +515,7 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
             rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), 44, 44), r.solid, 2.5f);
         }
         r.gold->SetStartPoint(D2D1::Point2F(0, my - 20)), r.gold->SetEndPoint(D2D1::Point2F(0, my + 20));
-        if (g.found) {
+        if (found) {
             rt->DrawText(g.numeral.c_str(), UINT32(g.numeral.size()), r.num, D2D1::RectF(mx - 44, my - 24, mx + 44, my + 20), r.gold);
         } else {
             r.solid->SetColor(Rgb(0x6a6b70));
@@ -435,21 +523,35 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
         }
         // its title and line
         const D2D1_RECT_F tb = D2D1::RectF(mx + 80, my - 46, px1 - 40, my + 8);
-        if (!g.found) {
-            r.ink->SetColor(Rgb(0x707178));
+        bool warn = false;
+        const std::wstring line = RowLine(st, i, &warn);
+        const D2D1_RECT_F lb = D2D1::RectF(mx + 82, my + 8, px1 - 30, my + 42);
+        if (!found) {
+            r.ink->SetColor(Rgb(on ? 0x9a9ba2 : 0x707178));
             FancyText(rt, r, g.title, r.row, tb, r.ink, 0, 3);
-            r.solid->SetColor(Rgb(0x8a6a5a));
-            rt->DrawText(L"Disco no encontrado", 19, r.sub, D2D1::RectF(mx + 82, my + 8, px1 - 40, my + 42), r.solid);
+            r.solid->SetColor(Rgb(warn ? (on ? 0xd8a070 : 0x8a6a5a) : 0xd8c8a0));
         } else if (on) {
             r.gold->SetStartPoint(D2D1::Point2F(0, my - 40)), r.gold->SetEndPoint(D2D1::Point2F(0, my + 4));
             FancyText(rt, r, g.title, r.row, tb, r.gold, 0.8f + pulse * 0.6f, 3);
-            r.solid->SetColor(Rgb(0xe8d8b0));
-            rt->DrawText(g.subtitle.c_str(), UINT32(g.subtitle.size()), r.sub, D2D1::RectF(mx + 82, my + 8, px1 - 40, my + 42), r.solid);
+            r.solid->SetColor(Rgb(warn ? 0xd8a070 : 0xe8d8b0));
         } else {
             r.ink->SetColor(Rgb(0xb9a782));
             FancyText(rt, r, g.title, r.row, tb, r.ink, 0, 3);
-            r.solid->SetColor(Rgb(0x8c7f66));
-            rt->DrawText(g.subtitle.c_str(), UINT32(g.subtitle.size()), r.sub, D2D1::RectF(mx + 82, my + 8, px1 - 40, my + 42), r.solid);
+            r.solid->SetColor(Rgb(warn ? 0x9a7a5a : 0x8c7f66));
+        }
+        rt->DrawText(line.c_str(), UINT32(line.size()), r.line, lb, r.solid);
+        if (Busy(i)) {  // the job's progress, a thin gold bar under the line
+            std::string unused;
+            const float p = games_JobProgress(unused), bx0 = mx + 82, bx1 = px1 - 60, by = my + 48;
+            r.solid->SetColor(Rgb(0x000000, 0.5f));
+            rt->FillRectangle(D2D1::RectF(bx0, by, bx1, by + 6), r.solid);
+            float a = bx0, b = bx0 + (bx1 - bx0) * p;
+            if (p < 0) {  // size unknown: a short piece sweeping back and forth
+                const float k = 0.5f + 0.5f * std::sin(t * 3);
+                a = bx0 + (bx1 - bx0) * 0.7f * k, b = a + (bx1 - bx0) * 0.3f;
+            }
+            r.solid->SetColor(Rgb(0xf0c869));
+            rt->FillRectangle(D2D1::RectF(a, by, b, by + 6), r.solid);
         }
         // a few sparks circling the chosen medallion
         if (on) {
@@ -465,15 +567,50 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
 
     // button hints, the way the console's own screens showed them
     const float hy = py1 + 70;
-    Button(rt, r, 760, hy, 0x3fa234, L"A");
-    r.solid->SetColor(Rgb(0xe8d8b0));
-    rt->DrawText(L"Jugar", 5, r.hint, D2D1::RectF(792, hy - 22, 960, hy + 20), r.solid);
-    Button(rt, r, 1010, hy, 0xc8302a, L"B");
-    rt->DrawText(L"Salir", 5, r.hint, D2D1::RectF(1042, hy - 22, 1200, hy + 20), r.solid);
+    if (st.overlay == State::kNone) {
+        const int i = st.sel;
+        const GameState& s = games_State(i);
+        struct Hint { uint32_t color; const wchar_t *key, *label; };
+        std::vector<Hint> hints;
+        const wchar_t* a = Busy(i) || st.queued[i] ? nullptr
+                         : Ready(i) ? L"Jugar"
+                         : !s.installed ? (s.has_release ? L"Instalar" : nullptr)
+                         : !s.has_disc ? L"Añadir disco" : nullptr;
+        if (a) hints.push_back({0x3fa234, L"A", a});
+        if (!Busy(i)) hints.push_back({0x2f62c8, L"X", L"Disco"});
+        if (!Busy(i) && s.installed && s.has_release && (games_UpdateAvailable(i) || games_BuildMismatch(i)))
+            hints.push_back({0xd8b020, L"Y", L"Actualizar"});
+        hints.push_back({0, L"Back", L"Buscar discos"});
+        hints.push_back({0xc8302a, L"B", games_Job().running ? L"Cancelar" : L"Salir"});
+        auto key_w = [](const Hint& h) { return h.color ? 50.0f : 30.0f + 13.0f * float(wcslen(h.key)); };
+        auto text_w = [&](const wchar_t* t) {
+            IDWriteTextLayout* l = nullptr;
+            float w = 15.0f * float(wcslen(t));
+            if (r.hint && SUCCEEDED(g_dw->CreateTextLayout(t, UINT32(wcslen(t)), r.hint, 2000, 60, &l)) && l) {
+                DWRITE_TEXT_METRICS m;
+                if (SUCCEEDED(l->GetMetrics(&m))) w = m.widthIncludingTrailingWhitespace;
+                l->Release();
+            }
+            return w;
+        };
+        float total = 0;
+        for (const Hint& h : hints) total += key_w(h) + text_w(h.label) + 50.0f;
+        float x = (kW - total) / 2;
+        for (const Hint& h : hints) {
+            if (h.color) Button(rt, r, x + 21, hy, h.color, h.key);
+            else Pill(rt, r, x, hy, h.key);
+            const float w = key_w(h), lw = text_w(h.label);
+            r.solid->SetColor(Rgb(0xe8d8b0));
+            rt->DrawText(h.label, UINT32(wcslen(h.label)), r.hint, D2D1::RectF(x + w + 6, hy - 22, x + w + lw + 40, hy + 20), r.solid);
+            x += w + lw + 50;
+        }
+    }
     if (!st.status.empty()) {
         r.solid->SetColor(Rgb(0xd0a070, 0.9f));
         rt->DrawText(st.status.c_str(), UINT32(st.status.size()), r.small, D2D1::RectF(0, hy + 40, kW, hy + 80), r.solid);
     }
+
+    if (st.overlay != State::kNone) DrawOverlay(rt, r, st);
 
     // vignette
     {
@@ -506,7 +643,7 @@ void InitMotes(State& st) {
 // ---------------------------------------------------------------------------------------------------------------
 // screenshot of the menu without a window (--shot): for previews
 
-int Shot(const wchar_t* path, int sel) {
+int Shot(const wchar_t* path, int sel, const wchar_t* overlay) {
     IWICBitmap* bmp = nullptr;
     g_wic->CreateBitmap(1920, 1080, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bmp);
     ID2D1RenderTarget* rt = nullptr;
@@ -519,6 +656,8 @@ int Shot(const wchar_t* path, int sel) {
     State st;
     st.games = LoadGames();
     st.sel = sel, st.cursor = float(sel), st.fade = 0, st.t = 2.6f;
+    if (overlay && !wcscmp(overlay, L"welcome")) st.overlay = State::kWelcome;
+    if (overlay && !wcscmp(overlay, L"update")) st.overlay = State::kSelfUpdate, st.update_version = L"0.3.0";
     InitMotes(st);
     rt->BeginDraw();
     Draw(rt, r, st, false);
@@ -549,8 +688,16 @@ ID2D1HwndRenderTarget* g_rt;
 Res g_res;
 State g_st;
 enum class Mode { Menu, FadeOut, Running, FadeIn, Quit } g_mode = Mode::FadeIn;
-PROCESS_INFORMATION g_proc{};
 int g_pending = -1;  // the game to start once faded out
+bool g_windowed = false;
+
+// jobs waiting for the one running (a folder of discs: each disc unpacked, then each build installed)
+struct Queued {
+    JobKind kind;
+    int game;
+    std::wstring source;
+};
+std::deque<Queued> g_queue;
 
 void MakeTarget() {
     RECT rc;
@@ -566,41 +713,340 @@ void Move(int d) {
     Play(g_snd_move);
 }
 
-void Choose() {
-    const Game& g = g_st.games[g_st.sel];
-    if (!g.found) {
-        g_st.status = L"No se encuentra " + g.exe + L" (collection.ini)";
+void Say(const std::wstring& s) { g_st.status = s; }
+
+// the Windows file dialog over the menu, with the pointer shown while it is open
+std::wstring PickPath(bool folder) {
+    std::wstring out;
+    IFileOpenDialog* d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))) || !d) return out;
+    DWORD opts = 0;
+    d->GetOptions(&opts);
+    d->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | (folder ? FOS_PICKFOLDERS : 0));
+    if (folder) {
+        d->SetTitle(L"Carpeta con tus imágenes de disco (.iso)");
+    } else {
+        const COMDLG_FILTERSPEC types[] = {{L"Imagen de disco de Xbox (*.iso, *.xiso)", L"*.iso;*.xiso"},
+                                           {L"Juego ya extraído (default.xbe)", L"default.xbe"}};
+        d->SetFileTypes(2, types);
+        d->SetTitle((L"Disco de " + g_st.games[g_st.sel].title).c_str());
+    }
+    if (!g_windowed) ShowCursor(TRUE);
+    if (SUCCEEDED(d->Show(g_hwnd))) {
+        IShellItem* it = nullptr;
+        if (SUCCEEDED(d->GetResult(&it)) && it) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) out = p, CoTaskMemFree(p);
+            it->Release();
+        }
+    }
+    if (!g_windowed) ShowCursor(FALSE);
+    d->Release();
+    return out;
+}
+
+void Enqueue(JobKind kind, int i, const std::wstring& source = {}) {
+    g_queue.push_back({kind, i, source});
+    g_st.queued[i] = true;
+}
+
+// starts the next waiting job once none runs; an install waits for the release check
+void PumpQueue() {
+    while (!g_queue.empty() && !games_Job().running) {
+        Queued q = g_queue.front();
+        const GameState& s = games_State(q.game);
+        if (q.kind == JOB_INSTALL && !s.release_checked) return;
+        g_queue.pop_front();
+        g_st.queued[q.game] = false;
+        for (const Queued& o : g_queue) g_st.queued[o.game] |= o.game == q.game;
+        std::string error;
+        if (q.kind == JOB_INSTALL) {
+            if (!s.has_release) Say(g_st.games[q.game].title + L": no hay una versión publicada que instalar.");
+            else games_StartInstall(q.game);
+        } else if (!games_StartImport(q.game, q.source, error)) {
+            Say(g_st.games[q.game].title + L": " + Widen(error));
+        }
+    }
+}
+
+void AddDisc(int i) {
+    std::wstring path = PickPath(false);
+    if (path.empty()) return;
+    if (games_Job().running) {
+        Enqueue(JOB_UNPACK, i, path);
+        Say(L"El disco se extraerá cuando termine lo que está en marcha.");
+        return;
+    }
+    std::string error;
+    if (games_StartImport(i, path, error)) Play(g_snd_select), Say(L"");
+    else Play(g_snd_back), Say(Widen(error));
+}
+
+void FindImages(const std::wstring& dir, int depth, std::vector<std::wstring>& out) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        std::wstring n = fd.cFileName;
+        if (n == L"." || n == L"..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (depth > 0) FindImages(dir + L"\\" + n, depth - 1, out);
+            continue;
+        }
+        size_t dot = n.find_last_of(L'.');
+        std::wstring ext = dot == std::wstring::npos ? L"" : n.substr(dot);
+        if (!_wcsicmp(ext.c_str(), L".iso") || !_wcsicmp(ext.c_str(), L".xiso")) out.push_back(dir + L"\\" + n);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+// a folder of disc images: each one known is unpacked into its game's folder (the build's edition follows the
+// disc, so its install comes after)
+void ScanFolder() {
+    std::wstring dir = PickPath(true);
+    if (dir.empty()) return;
+    std::vector<std::wstring> images;
+    FindImages(dir, 1, images);
+    const int n = int(g_st.games.size());
+    std::vector<std::wstring> found(n);
+    int unknown = 0;
+    for (const std::wstring& img : images) {
+        int i = games_IdentifyImage(img, nullptr);
+        if (i < 0 || i >= n) unknown++;
+        else if (found[i].empty()) found[i] = img;
+    }
+    std::wstring names;
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        if (found[i].empty()) continue;
+        const GameState& s = games_State(i);
+        count++;
+        names += (names.empty() ? L"" : L", ") + g_st.games[i].numeral;
+        if (!s.has_disc || s.wrong_game) Enqueue(JOB_UNPACK, i, found[i]);
+        if (!s.installed) Enqueue(JOB_INSTALL, i);
+    }
+    if (!count) {
         Play(g_snd_back);
+        Say(images.empty() ? L"No hay imágenes .iso en esa carpeta."
+                           : L"Ninguna de las imágenes de esa carpeta es un disco conocido de la colección.");
         return;
     }
     Play(g_snd_select);
-    g_pending = g_st.sel;
-    g_mode = Mode::FadeOut;
+    Say(L"Discos encontrados: " + names + (unknown ? L" (otras " + std::to_wstring(unknown) + L" imágenes no son de la colección)" : L""));
+    PumpQueue();
+}
+
+void Choose() {
+    const int i = g_st.sel;
+    const GameState& s = games_State(i);
+    if (Busy(i) || g_st.queued[i]) { Play(g_snd_back); return; }
+    if (Ready(i)) {
+        Play(g_snd_select);
+        g_pending = i;
+        g_mode = Mode::FadeOut;
+        return;
+    }
+    if (!s.installed) {
+        if (!s.has_release) { Play(g_snd_back); return; }
+        if (games_Job().running) Enqueue(JOB_INSTALL, i), Say(L"Se instalará cuando termine lo que está en marcha.");
+        else games_StartInstall(i), Say(L"");
+        Play(g_snd_select);
+        return;
+    }
+    AddDisc(i);
+}
+
+void Update() {
+    const int i = g_st.sel;
+    const GameState& s = games_State(i);
+    if (Busy(i) || !s.installed || !s.has_release || !(games_UpdateAvailable(i) || games_BuildMismatch(i))) return;
+    Play(g_snd_select);
+    if (games_Job().running) Enqueue(JOB_INSTALL, i);
+    else games_StartInstall(i), Say(L"");
 }
 
 void Launch() {
-    const Game& g = g_st.games[g_pending];
+    const int i = g_pending;
     wchar_t hex[32];
     swprintf(hex, 32, L"%llx", (unsigned long long)(uintptr_t)g_hwnd);
     SetEnvironmentVariableW(L"RECOMP_EMBED_HWND", hex);
-    std::wstring dir = g.exe.substr(0, g.exe.find_last_of(L"\\/"));
-    std::wstring cmd = L"\"" + g.exe + L"\"";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    if (CreateProcessW(g.exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &g_proc)) {
+    std::string error;
+    if (games_Play(i, false, error)) {
         g_mode = Mode::Running;
-        g_st.status.clear();
+        Say(L"");
     } else {
-        g_st.status = L"No se pudo abrir " + g.exe;
+        Say(Widen(error));
+        g_st.fade = 1.0f;
         g_mode = Mode::FadeIn;
     }
     SetEnvironmentVariableW(L"RECOMP_EMBED_HWND", nullptr);
 }
 
 void Back() {
+    if (games_Job().running || !g_queue.empty()) {  // B stops the work first, then leaves
+        g_queue.clear();
+        for (bool& q : g_st.queued) q = false;
+        games_CancelJob();
+        Play(g_snd_back);
+        return;
+    }
     Play(g_snd_back);
     g_pending = -1;
     g_mode = Mode::FadeOut;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the collection's own updates: its newest release replaces collection.exe and the files beside it (never games\
+// or collection.ini), then starts again
+
+volatile LONG g_self_ready = 0;  // 1: a newer release found, 2: shown
+Release g_self_release;
+volatile LONG g_self_state = 0;  // 1: updating, 2: failed
+std::string g_self_error;
+
+std::string SelfProject() { return Narrow(IniRead(L"collection", L"release_project", L"")); }
+
+int CompareVersion(const std::string& a, const std::string& b) {
+    const char *p = a.c_str(), *q = b.c_str();
+    while (*p || *q) {
+        long x = strtol(p, (char**)&p, 10), y = strtol(q, (char**)&q, 10);
+        if (x != y) return x < y ? -1 : 1;
+        while (*p && !isdigit((unsigned char)*p)) p++;
+        while (*q && !isdigit((unsigned char)*q)) q++;
+    }
+    return 0;
+}
+
+DWORD WINAPI SelfCheckThread(void*) {
+    std::string project = SelfProject(), error;
+    Release r;
+    if (!project.empty() && net_LatestRelease(project, r, error) && CompareVersion(r.version, kVersion) > 0) {
+        g_self_release = r;
+        InterlockedExchange(&g_self_ready, 1);
+    }
+    return 0;
+}
+
+bool RunTar(const std::wstring& zip, const std::wstring& dir) {
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    std::wstring tar = std::wstring(sys) + L"\\tar.exe", cmd = L"\"" + tar + L"\" -xf \"" + zip + L"\" -C \"" + dir + L"\"";
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(tar.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi))
+        return false;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+    return code == 0;
+}
+
+// copies src's files over dst; the running exe is moved aside first (Windows lets a running exe be renamed)
+bool PlaceTree(const std::wstring& src, const std::wstring& dst, bool top) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((src + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    bool ok = true;
+    do {
+        std::wstring n = fd.cFileName;
+        if (n == L"." || n == L"..") continue;
+        if (top && (!_wcsicmp(n.c_str(), L"games") || !_wcsicmp(n.c_str(), L"collection.ini"))) continue;
+        std::wstring s = src + L"\\" + n, d = dst + L"\\" + n;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            CreateDirectoryW(d.c_str(), nullptr);
+            ok = PlaceTree(s, d, false);
+            continue;
+        }
+        if (top && !_wcsicmp(n.c_str(), L"collection.exe")) {
+            DeleteFileW((dst + L"\\collection.old.exe").c_str());
+            MoveFileExW(d.c_str(), (dst + L"\\collection.old.exe").c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+        ok = MoveFileExW(s.c_str(), d.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0;
+    } while (ok && FindNextFileW(h, &fd));
+    FindClose(h);
+    return ok;
+}
+
+DWORD WINAPI SelfUpdateThread(void*) {
+    const Release& r = g_self_release;
+    std::wstring dir = ExeDir(), work = dir + L".update", zip = work + L"\\" + Widen(r.zip_name), staging = work + L"\\staging";
+    CreateDirectoryW(work.c_str(), nullptr);
+    std::string error;
+    Transfer t;
+    bool ok = net_Download(Widen(r.zip_url), zip, &t, error);
+    if (ok && !r.sha256_url.empty()) {
+        std::string want;
+        ok = net_Get(Widen(r.sha256_url), want, error);
+        want = want.substr(0, want.find_first_of(" \t\r\n"));
+        for (char& c : want) c = char(tolower((unsigned char)c));
+        if (ok && net_Sha256File(zip, nullptr) != want) ok = false, error = "La descarga llegó dañada.";
+    }
+    CreateDirectoryW(staging.c_str(), nullptr);
+    if (ok && !(ok = RunTar(zip, staging))) error = "No se pudo descomprimir la descarga.";
+    // the zip holds the files at its top or in one folder
+    std::wstring root = staging;
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((staging + L"\\*").c_str(), &fd);
+        int dirs = 0, files = 0;
+        std::wstring only;
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                std::wstring n = fd.cFileName;
+                if (n == L"." || n == L"..") continue;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) dirs++, only = n;
+                else files++;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        if (dirs == 1 && !files) root = staging + L"\\" + only;
+    }
+    if (ok && !(ok = PlaceTree(root, dir.substr(0, dir.size() - 1), true))) error = "No se pudieron colocar los archivos nuevos.";
+    g_self_error = error;
+    InterlockedExchange(&g_self_state, ok ? 3 : 2);
+    return 0;
+}
+
+void Restart() {
+    std::wstring exe = ExeDir() + L"collection.exe", cmd = L"\"" + exe + L"\"" + (g_windowed ? L" --windowed" : L"");
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, ExeDir().c_str(), &si, &pi))
+        CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// input: pad and keyboard both come here
+
+enum class Btn { Up, Down, A, B, X, Y, Back };
+
+void Act(Btn b) {
+    if (g_mode != Mode::Menu) return;
+    if (g_st.overlay != State::kNone) {
+        if (b != Btn::A && b != Btn::B) return;
+        const auto which = g_st.overlay;
+        g_st.overlay = State::kNone;
+        Play(b == Btn::A ? g_snd_select : g_snd_back);
+        if (which == State::kWelcome) {
+            IniWrite(L"collection", L"welcomed", L"1");
+            if (b == Btn::A) ScanFolder();
+        } else if (b == Btn::A && !g_self_state) {
+            InterlockedExchange(&g_self_state, 1);
+            Say(L"Actualizando la colección…");
+            if (HANDLE t = CreateThread(nullptr, 0, SelfUpdateThread, nullptr, 0, nullptr)) CloseHandle(t);
+        }
+        return;
+    }
+    switch (b) {
+    case Btn::Up: Move(-1); break;
+    case Btn::Down: Move(1); break;
+    case Btn::A: Choose(); break;
+    case Btn::B: Back(); break;
+    case Btn::X: if (!Busy(g_st.sel)) AddDisc(g_st.sel); break;
+    case Btn::Y: Update(); break;
+    case Btn::Back: ScanFolder(); break;
+    }
 }
 
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -609,17 +1055,19 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_rt) g_rt->Resize(D2D1::SizeU(LOWORD(l), HIWORD(l)));
         return 0;
     case WM_KEYDOWN:
-        if (g_mode == Mode::Menu) {
-            if (w == VK_UP) Move(-1);
-            else if (w == VK_DOWN) Move(1);
-            else if (w == VK_RETURN || w == VK_SPACE) Choose();
-            else if (w == VK_ESCAPE) Back();
-        }
+        if (w == VK_UP) Act(Btn::Up);
+        else if (w == VK_DOWN) Act(Btn::Down);
+        else if (w == VK_RETURN || w == VK_SPACE) Act(Btn::A);
+        else if (w == VK_ESCAPE) Act(Btn::B);
+        else if (w == 'X') Act(Btn::X);
+        else if (w == 'Y') Act(Btn::Y);
+        else if (w == VK_TAB) Act(Btn::Back);
         return 0;
     case WM_ERASEBKGND:
         return 1;
     case WM_CLOSE:
-        if (g_mode == Mode::Running) TerminateProcess(g_proc.hProcess, 0);
+        if (g_mode == Mode::Running && games_Process()) TerminateProcess(games_Process(), 0);
+        games_CancelJob();
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
@@ -633,7 +1081,23 @@ struct Pad {
     WORD prev = 0;
     double held_since = 0, last_repeat = 0;
     int dir = 0;
+    double combo_since = -1, close_sent = -1;  // Back + Start held while a game runs: back to the collection
 };
+
+// asks the running game to end the way its own window's close button does; a game that is still there 3 s later
+// is ended outright
+void ReturnFromGame(Pad& p, double now) {
+    HANDLE proc = games_Process();
+    if (p.close_sent < 0) {
+        p.close_sent = now;
+        if (HWND child = FindWindowExW(g_hwnd, nullptr, L"XboxRecompFramebuffer", nullptr))
+            PostMessageW(child, WM_CLOSE, 0, 0);
+        else if (proc)
+            TerminateProcess(proc, 0);
+    } else if (now - p.close_sent > 3.0 && proc) {
+        TerminateProcess(proc, 0);
+    }
+}
 
 void PollPad(Pad& p, double now) {
     XINPUT_STATE xs{};
@@ -647,13 +1111,27 @@ void PollPad(Pad& p, double now) {
     const WORD pressed = b & ~p.prev;
     if (g_mode == Mode::Menu) {
         int dir = (b & XINPUT_GAMEPAD_DPAD_UP) ? -1 : (b & XINPUT_GAMEPAD_DPAD_DOWN) ? 1 : 0;
-        if (dir && dir != p.dir) Move(dir), p.held_since = p.last_repeat = now;
-        else if (dir && now - p.held_since > 0.4 && now - p.last_repeat > 0.13) Move(dir), p.last_repeat = now;
+        if (g_st.overlay != State::kNone) dir = 0;
+        if (dir && dir != p.dir) Act(dir < 0 ? Btn::Up : Btn::Down), p.held_since = p.last_repeat = now;
+        else if (dir && now - p.held_since > 0.4 && now - p.last_repeat > 0.13)
+            Act(dir < 0 ? Btn::Up : Btn::Down), p.last_repeat = now;
         p.dir = dir;
-        if (pressed & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START)) Choose();
-        else if (pressed & XINPUT_GAMEPAD_B) Back();
+        if (pressed & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START)) Act(Btn::A);
+        else if (pressed & XINPUT_GAMEPAD_B) Act(Btn::B);
+        else if (pressed & XINPUT_GAMEPAD_X) Act(Btn::X);
+        else if (pressed & XINPUT_GAMEPAD_Y) Act(Btn::Y);
+        else if (pressed & XINPUT_GAMEPAD_BACK) Act(Btn::Back);
     } else {
         p.dir = 0;
+    }
+    const WORD combo = XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_START;
+    if (g_mode == Mode::Running && (b & combo) == combo) {
+        if (p.combo_since < 0) p.combo_since = now;
+        if (now - p.combo_since > 1.5) ReturnFromGame(p, now);
+    } else {
+        p.combo_since = -1;
+        if (g_mode != Mode::Running) p.close_sent = -1;
+        else if (p.close_sent >= 0) ReturnFromGame(p, now);
     }
     p.prev = b;
 }
@@ -671,15 +1149,76 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool windowed = false;
     for (int i = 1; i < argc; i++) {
-        if (!wcscmp(argv[i], L"--shot") && i + 1 < argc) return Shot(argv[i + 1], i + 2 < argc ? _wtoi(argv[i + 2]) : 0);
+        if (!wcscmp(argv[i], L"--shot") && i + 1 < argc)
+            return Shot(argv[i + 1], i + 2 < argc ? _wtoi(argv[i + 2]) : 0, i + 3 < argc ? argv[i + 3] : nullptr);
+        // checks without a window, for testing: which game a disc image holds; each game's newest release
+        if (!wcscmp(argv[i], L"--identify") && i + 2 < argc) {
+            games_Load();
+            const char* ed = nullptr;
+            int g = games_IdentifyImage(argv[i + 1], &ed);
+            if (FILE* f = _wfopen(argv[i + 2], L"wb"))
+                fprintf(f, "%s %s\n", g >= 0 ? games_Info(g).id : "unknown", ed ? ed : "-"), fclose(f);
+            return g >= 0 ? 0 : 1;
+        }
+        // the whole first-time path for one disc, without a window: unpack it, then install the build for it
+        if (!wcscmp(argv[i], L"--setup-test") && i + 2 < argc) {
+            FILE* f = _wfopen(argv[i + 2], L"wb");
+            if (!f) return 2;
+            games_Load();
+            games_RefreshAll();
+            int g = games_IdentifyImage(argv[i + 1], nullptr);
+            fprintf(f, "identify: %s\n", g >= 0 ? games_Info(g).id : "unknown"), fflush(f);
+            if (g < 0) return fclose(f), 1;
+            auto wait = [&](const char* what) {
+                while (!games_Job().finished) Sleep(200);
+                fprintf(f, "%s: ok=%d %s\n", what, games_Job().ok, games_Job().result.c_str()), fflush(f);
+                bool ok = games_Job().ok;
+                games_FinishJob();
+                return ok;
+            };
+            std::string error;
+            if (!games_StartImport(g, argv[i + 1], error)) fprintf(f, "import refused: %s\n", error.c_str());
+            else wait("import");
+            games_CheckReleasesAsync();
+            for (int k = 0; k < 300 && !games_State(g).release_checked; k++) Sleep(100), games_Poll();
+            fprintf(f, "release: %s\n", games_State(g).has_release ? games_State(g).release.tag.c_str() : "none");
+            if (games_StartInstall(g)) wait("install");
+            games_Refresh(g);
+            const GameState& s = games_State(g);
+            fprintf(f, "state: installed=%d version=%s disc=%d edition=%s wrong=%d build=%s\n", s.installed,
+                    s.version.c_str(), s.has_disc, games_DiscEdition(g) ? games_DiscEdition(g) : "-", s.wrong_game,
+                    s.build_edition.c_str());
+            fclose(f);
+            return 0;
+        }
+        if (!wcscmp(argv[i], L"--releases") && i + 1 < argc) {
+            FILE* f = _wfopen(argv[i + 1], L"wb");
+            for (int g = 0; f && g < games_Count(); g++) {
+                Release r;
+                std::string error;
+                bool ok = games_Info(g).project[0] && net_LatestRelease(games_Info(g).project, r, error);
+                fprintf(f, "%s %s %s %s\n", games_Info(g).id, ok ? r.tag.c_str() : "-", ok ? r.zip_name.c_str() : "-", error.c_str());
+            }
+            if (f) fclose(f);
+            return 0;
+        }
         if (!wcscmp(argv[i], L"--windowed")) windowed = true;
     }
+    g_windowed = windowed;
+    DeleteFileW((ExeDir() + L"collection.old.exe").c_str());  // left by an update
 
     g_snd_move = MakeWav(0.25f, MoveSound);
     g_snd_select = MakeWav(0.9f, SelectSound);
     g_snd_back = MakeWav(0.5f, BackSound);
     g_st.games = LoadGames();
     InitMotes(g_st);
+    games_CheckReleasesAsync();
+    if (HANDLE th = CreateThread(nullptr, 0, SelfCheckThread, nullptr, 0, nullptr)) CloseHandle(th);
+    {
+        bool any = false;
+        for (int i = 0; i < int(g_st.games.size()); i++) any |= games_State(i).has_disc;
+        if (!any && IniRead(L"collection", L"welcomed") != L"1") g_st.overlay = State::kWelcome;
+    }
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = WndProc;
@@ -725,6 +1264,34 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         g_st.t = float(secs);
         if (GetForegroundWindow() == g_hwnd || g_mode != Mode::Running) PollPad(pad, secs);
 
+        // background work: release checks, jobs finishing, the queue, the collection's own update
+        games_Poll();
+        if (games_Job().finished) {
+            Job& j = games_Job();
+            const int gi = j.game;
+            const bool ok = j.ok;
+            std::wstring result = Widen(j.result);
+            games_FinishJob();
+            if (gi >= 0 && gi < int(g_st.games.size()))
+                Say(g_st.games[gi].title + L": " + (result.empty() ? (ok ? L"listo." : L"no se pudo terminar.") : result));
+            Play(ok ? g_snd_select : g_snd_back);
+        }
+        PumpQueue();
+        if (g_self_ready == 1 && g_mode == Mode::Menu && g_st.overlay == State::kNone) {
+            g_self_ready = 2;
+            g_st.update_version = Widen(g_self_release.version);
+            g_st.overlay = State::kSelfUpdate;
+        }
+        if (g_self_state == 3) {  // updated: the new collection takes over
+            Restart();
+            DestroyWindow(g_hwnd);
+            continue;
+        }
+        if (g_self_state == 2) {
+            g_self_state = 0;
+            Say(L"No se pudo actualizar la colección: " + Widen(g_self_error));
+        }
+
         switch (g_mode) {
         case Mode::FadeIn:
             g_st.fade = std::max(0.0f, g_st.fade - dt * 2.2f);
@@ -738,9 +1305,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             }
             break;
         case Mode::Running:
-            if (WaitForSingleObject(g_proc.hProcess, 0) == WAIT_OBJECT_0) {
-                CloseHandle(g_proc.hProcess), CloseHandle(g_proc.hThread);
-                g_proc = {};
+            if (!games_Running()) {
+                games_Refresh(g_pending);
                 g_st.fade = 1.0f;
                 g_mode = Mode::FadeIn;
                 SetForegroundWindow(g_hwnd);

@@ -1,2 +1,6 @@
 build/
 *.png
+dist/HP-Collection/
+dist/*.zip
+dist/*.sha256
+testrun/
