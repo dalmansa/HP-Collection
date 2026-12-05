@@ -406,12 +406,18 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
 
         /* Print native stack return addresses for debugging */
         {
+            /* ASLR moves the exe: print its base and every address as an offset from the preferred base
+             * 0x140000000, so `nm -n hppoa.exe` names them directly */
             uintptr_t *sp = (uintptr_t *)ep->ContextRecord->Rsp;
-            fprintf(stderr, "  Native stack (first 8 return addrs):\n");
-            for (int i = 0; i < 64 && sp[i]; i++) {
-                if (sp[i] >= 0x140000000ULL && sp[i] < 0x150000000ULL) {
-                    fprintf(stderr, "    [%d] 0x%llX\n", i, (unsigned long long)sp[i]);
-                }
+            uintptr_t base = (uintptr_t)GetModuleHandleW(NULL);
+            const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+            uintptr_t end = base + nt->OptionalHeader.SizeOfImage;
+            fprintf(stderr, "  exe base 0x%llX; RIP = 0x%llX in nm terms\n", (unsigned long long)base,
+                    (unsigned long long)(ep->ContextRecord->Rip - base + 0x140000000ULL));
+            fprintf(stderr, "  Native stack (return addresses in the exe, nm terms):\n");
+            for (int i = 0; i < 256; i++) {
+                if (sp[i] >= base && sp[i] < end)
+                    fprintf(stderr, "    [%d] 0x%llX\n", i, (unsigned long long)(sp[i] - base + 0x140000000ULL));
             }
         }
         fflush(stderr);

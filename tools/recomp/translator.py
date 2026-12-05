@@ -1435,6 +1435,29 @@ class FunctionTranslator:
         return any(getattr(insn, "call_target", None) in seh_prologs
                    for insn in instructions)
 
+    # instructions whose first operand is only read
+    _EBP_READ_ONLY = frozenset(("cmp", "test", "push", "bt"))
+
+    def _func_writes_ebp(self, instructions):
+        """True when the function loads ebp as an ordinary register (no frame).
+
+        Hand-written assembly passes values in ebp like in any other register. EA's TGQ video decoder in Quidditch
+        World Cup sets ebp to the bit-stream base (sub_0016E68F: mov ebp, [esi+0x200]) and calls helpers that read
+        [ebp + edx*4] without touching ebp (sub_0016DEB0, sub_0016E199). ebp is a local of each lifted function and
+        only a frame was re-published before calls, so the helpers inherited a stale frame from g_seh_ebp, decoded
+        garbage, and ran their scan index past the zigzag table into a wild read. Such a function now publishes ebp
+        before its calls too, as a framed one does: the callee sees the register the x86 callee would.
+        """
+        for insn in instructions:
+            ops = insn.op_str or ""
+            if insn.mnemonic in self._EBP_READ_ONLY:
+                continue
+            if insn.mnemonic == "pop" and ops == "ebp":
+                return True
+            if ops.startswith("ebp,") or (insn.mnemonic == "xchg" and "ebp" in ops.split(", ")):
+                return True
+        return False
+
     def _indirect_code_refs(self, instructions, start, end, proof_mode=False,
                             return_call_refs=False, return_jump_edges=False,
                             computed_jump_edges=None):
@@ -2356,7 +2379,8 @@ class FunctionTranslator:
         # corrupts multi-word arithmetic (add/adc pairs) and the shr/adc
         # idiom MSVC emits for odd trailing elements.
         self.lifter.needs_cf = has_carry
-        self.lifter.publishes_ebp = self._func_owns_a_frame(instructions)
+        self.lifter.publishes_ebp = (self._func_owns_a_frame(instructions)
+                                     or self._func_writes_ebp(instructions))
 
         # SSE and MMX are architectural state, declared globally by the
         # runtime exactly like the GPRs and the x87 stack. Declaring either
