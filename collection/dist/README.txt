@@ -19,9 +19,9 @@ Mandos
 ------
 A (o Start)     Jugar, o añadir su disco si le falta
 X               Elegir el disco de ese juego (.iso, .xiso o el default.xbe de un disco ya extraído)
-Back            Buscar discos en una carpeta
+View            (dos cuadraditos; Back en mandos antiguos) Buscar discos en una carpeta
 B               Cancelar lo que está en marcha / Salir
-Back + Start    Mantener 1,5 segundos durante la partida: volver a la colección
+View + Menu     Mantener 1,5 segundos durante la partida: volver a la colección
 
 Con teclado: flechas, Intro, Esc, X y Tab.
 

@@ -20,7 +20,6 @@
 #include <dwrite_1.h>
 #include <wincodec.h>
 #include <xinput.h>
-#include <mmsystem.h>
 #include <shobjidl.h>
 
 #include <cmath>
@@ -103,42 +102,6 @@ bool Ready(int i) {
 }
 
 bool Busy(int i) { return games_Job().running && games_Job().game == i; }
-
-// ---------------------------------------------------------------------------------------------------------------
-// sounds: made here, in the manner of the era's menu blips and chimes
-
-std::vector<uint8_t> MakeWav(float seconds, float (*fn)(float t)) {
-    const int rate = 22050, n = int(seconds * rate);
-    std::vector<uint8_t> w(44 + n * 2);
-    auto put32 = [&](int at, uint32_t v) { memcpy(&w[at], &v, 4); };
-    auto put16 = [&](int at, uint16_t v) { memcpy(&w[at], &v, 2); };
-    memcpy(&w[0], "RIFF", 4), put32(4, 36 + n * 2), memcpy(&w[8], "WAVEfmt ", 8);
-    put32(16, 16), put16(20, 1), put16(22, 1), put32(24, rate), put32(28, rate * 2), put16(32, 2), put16(34, 16);
-    memcpy(&w[36], "data", 4), put32(40, n * 2);
-    for (int i = 0; i < n; i++) {
-        float s = fn(float(i) / rate);
-        s = s < -1 ? -1 : s > 1 ? 1 : s;
-        put16(44 + i * 2, uint16_t(int16_t(s * 30000)));
-    }
-    return w;
-}
-
-float Bell(float t, float f) {
-    return (std::sin(2 * kPi * f * t) * 0.6f + std::sin(2 * kPi * f * 2.76f * t) * 0.25f +
-            std::sin(2 * kPi * f * 5.4f * t) * 0.1f) * std::exp(-t * 7.0f);
-}
-float MoveSound(float t) { return Bell(t, 1760.0f) * 0.45f * std::min(1.0f, t * 400.0f); }
-float SelectSound(float t) {
-    float s = Bell(t, 1046.5f);
-    if (t > 0.07f) s += Bell(t - 0.07f, 1318.5f);
-    if (t > 0.14f) s += Bell(t - 0.14f, 1568.0f);
-    if (t > 0.21f) s += Bell(t - 0.21f, 2093.0f) * 0.8f;
-    return s * 0.3f;
-}
-float BackSound(float t) { return Bell(t, 880.0f) * 0.4f + (t > 0.06f ? Bell(t - 0.06f, 659.3f) * 0.4f : 0.0f); }
-
-std::vector<uint8_t> g_snd_move, g_snd_select, g_snd_back;
-void Play(const std::vector<uint8_t>& w) { PlaySoundW((LPCWSTR)w.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); }
 
 // ---------------------------------------------------------------------------------------------------------------
 // drawing
@@ -355,18 +318,22 @@ void Button(ID2D1RenderTarget* rt, Res& r, float x, float y, uint32_t color, con
     rt->DrawText(letter, 1, r.btn, D2D1::RectF(x - 21, y - 22, x + 21, y + 20), r.solid);
 }
 
-// a small dark pill with a word, the console's Back and Start buttons
-float Pill(ID2D1RenderTarget* rt, Res& r, float x, float y, const wchar_t* word) {
-    const float w = 22.0f + 13.0f * float(wcslen(word));
+// the pad's View button (Back on older pads): a small dark round button with two overlapping squares
+void ViewButton(ID2D1RenderTarget* rt, Res& r, float x, float y) {
     r.solid->SetColor(Rgb(0x000000, 0.6f));
-    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + 2, y - 13, x + w + 2, y + 17), 15, 15), r.solid);
-    r.solid->SetColor(Rgb(0x2a2c33));
-    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y - 15, x + w, y + 15), 15, 15), r.solid);
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + 2, y + 3), 19, 19), r.solid);
+    r.solid->SetColor(Rgb(0x26282e));
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), 19, 19), r.solid);
+    r.solid->SetColor(Rgb(0xffffff, 0.18f));
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y - 7), 12, 7), r.solid);
     r.solid->SetColor(Rgb(0xc8c8d0, 0.8f));
-    rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y - 15, x + w, y + 15), 15, 15), r.solid, 1.2f);
+    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), 19, 19), r.solid, 1.2f);
     r.solid->SetColor(Rgb(0xffffff));
-    rt->DrawText(word, UINT32(wcslen(word)), r.btn, D2D1::RectF(x, y - 16, x + w, y + 14), r.solid);
-    return w;
+    rt->DrawRectangle(D2D1::RectF(x - 7, y - 7, x + 3, y + 3), r.solid, 1.8f);
+    r.solid->SetColor(Rgb(0x26282e));
+    rt->FillRectangle(D2D1::RectF(x - 3, y - 3, x + 7, y + 7), r.solid);
+    r.solid->SetColor(Rgb(0xffffff));
+    rt->DrawRectangle(D2D1::RectF(x - 3, y - 3, x + 7, y + 7), r.solid, 1.8f);
 }
 
 // what a volume's row says under its title; warn: something is missing
@@ -401,7 +368,7 @@ void DrawOverlay(ID2D1RenderTarget* rt, Res& r, const State& st) {
         head = L"Bienvenido a la colección";
         body = L"Para jugar necesitas tus propios discos de Xbox. Elige la carpeta donde guardas sus imágenes "
                L"(.iso): la colección reconocerá cada juego, descargará su versión y lo dejará todo preparado.\n\n"
-               L"Más tarde puedes añadir un disco con X, o buscar en otra carpeta con Back.";
+               L"Más tarde puedes añadir un disco con X, o buscar en otra carpeta con el botón View.";
         yes = L"Elegir carpeta", no = L"Más tarde";
     } else {
         head = L"Nueva versión de la colección";
@@ -433,7 +400,7 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
         rt->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc) * D2D1::Matrix3x2F::Translation(ox, oy));
         r.solid->SetColor(Rgb(0xc8a35a, 0.5f + 0.3f * std::sin(st.t * 3)));
         rt->DrawText(L"Cargando…", 9, r.small, D2D1::RectF(0, kH - 140, kW, kH - 100), r.solid);
-        static const wchar_t kHint[] = L"Mantén Back + Start para volver a la colección";
+        static const wchar_t kHint[] = L"Mantén los botones View y Menu (los dos del centro del mando) para volver a la colección";
         r.solid->SetColor(Rgb(0xc8a35a, 0.45f));
         rt->DrawText(kHint, UINT32(wcslen(kHint)), r.small, D2D1::RectF(0, kH - 95, kW, kH - 55), r.solid);
         return;
@@ -588,9 +555,9 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
                          : !s.has_disc ? L"Añadir disco" : nullptr;
         if (a) hints.push_back({0x3fa234, L"A", a});
         if (!Busy(i)) hints.push_back({0x2f62c8, L"X", L"Disco"});
-        hints.push_back({0, L"Back", L"Buscar discos"});
+        hints.push_back({0, L"", L"Buscar discos"});
         hints.push_back({0xc8302a, L"B", games_Job().running ? L"Cancelar" : L"Salir"});
-        auto key_w = [](const Hint& h) { return h.color ? 50.0f : 30.0f + 13.0f * float(wcslen(h.key)); };
+        auto key_w = [](const Hint&) { return 50.0f; };
         auto text_w = [&](const wchar_t* t) {
             IDWriteTextLayout* l = nullptr;
             float w = 15.0f * float(wcslen(t));
@@ -606,7 +573,7 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
         float x = (kW - total) / 2;
         for (const Hint& h : hints) {
             if (h.color) Button(rt, r, x + 21, hy, h.color, h.key);
-            else Pill(rt, r, x, hy, h.key);
+            else ViewButton(rt, r, x + 21, hy);
             const float w = key_w(h), lw = text_w(h.label);
             r.solid->SetColor(Rgb(0xe8d8b0));
             rt->DrawText(h.label, UINT32(wcslen(h.label)), r.hint, D2D1::RectF(x + w + 6, hy - 22, x + w + lw + 40, hy + 20), r.solid);
@@ -718,7 +685,6 @@ void MakeTarget() {
 void Move(int d) {
     int n = int(g_st.games.size());
     g_st.sel = (g_st.sel + d + n) % n;
-    Play(g_snd_move);
 }
 
 void Say(const std::wstring& s) { g_st.status = s; }
@@ -786,8 +752,8 @@ void AddDisc(int i) {
         return;
     }
     std::string error;
-    if (games_StartImport(i, path, error)) Play(g_snd_select), Say(L"");
-    else Play(g_snd_back), Say(Widen(error));
+    if (games_StartImport(i, path, error)) Say(L"");
+    else Say(Widen(error));
 }
 
 void FindImages(const std::wstring& dir, int depth, std::vector<std::wstring>& out) {
@@ -833,12 +799,10 @@ void ScanFolder() {
         if (!s.has_disc || s.wrong_game) Enqueue(JOB_UNPACK, i, found[i]);
     }
     if (!count) {
-        Play(g_snd_back);
         Say(images.empty() ? L"No hay imágenes .iso en esa carpeta."
                            : L"Ninguna de las imágenes de esa carpeta es un disco conocido de la colección.");
         return;
     }
-    Play(g_snd_select);
     Say(L"Discos encontrados: " + names + (unknown ? L" (otras " + std::to_wstring(unknown) + L" imágenes no son de la colección)" : L""));
     PumpQueue();
 }
@@ -846,15 +810,13 @@ void ScanFolder() {
 void Choose() {
     const int i = g_st.sel;
     const GameState& s = games_State(i);
-    if (Busy(i) || g_st.queued[i]) { Play(g_snd_back); return; }
+    if (Busy(i) || g_st.queued[i]) return;
     if (Ready(i)) {
-        Play(g_snd_select);
         g_pending = i;
         g_mode = Mode::FadeOut;
         return;
     }
     if (s.has_disc && !s.wrong_game) {  // the disc is there, something else is missing: the row says what
-        Play(g_snd_back);
         return;
     }
     AddDisc(i);
@@ -882,10 +844,8 @@ void Back() {
         g_queue.clear();
         for (bool& q : g_st.queued) q = false;
         games_CancelJob();
-        Play(g_snd_back);
         return;
     }
-    Play(g_snd_back);
     g_pending = -1;
     g_mode = Mode::FadeOut;
 }
@@ -1029,7 +989,6 @@ void Act(Btn b) {
         if (b != Btn::A && b != Btn::B) return;
         const auto which = g_st.overlay;
         g_st.overlay = State::kNone;
-        Play(b == Btn::A ? g_snd_select : g_snd_back);
         if (which == State::kWelcome) {
             IniWrite(L"collection", L"welcomed", L"1");
             if (b == Btn::A) ScanFolder();
@@ -1206,9 +1165,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_windowed = windowed;
     DeleteFileW((ExeDir() + L"collection.old.exe").c_str());  // left by an update
 
-    g_snd_move = MakeWav(0.25f, MoveSound);
-    g_snd_select = MakeWav(0.9f, SelectSound);
-    g_snd_back = MakeWav(0.5f, BackSound);
     g_st.games = LoadGames();
     InitMotes(g_st);
     games_CheckReleasesAsync();
@@ -1273,7 +1229,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             games_FinishJob();
             if (gi >= 0 && gi < int(g_st.games.size()))
                 Say(g_st.games[gi].title + L": " + (result.empty() ? (ok ? L"listo." : L"no se pudo terminar.") : result));
-            Play(ok ? g_snd_select : g_snd_back);
         }
         PumpQueue();
         if (g_self_ready == 1 && g_mode == Mode::Menu && g_st.overlay == State::kNone) {

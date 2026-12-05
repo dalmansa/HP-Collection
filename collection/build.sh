@@ -10,6 +10,6 @@ g++ -std=c++20 -O2 -c $L/net.cpp -o build/obj/net.o &&
 g++ -std=c++20 -O2 -c $L/games.cpp -o build/obj/games.o &&
 g++ -std=c++20 -O2 -municode ${VERSION:+-DCOLLECTION_VERSION=\"$VERSION\"} -c src/shell.cpp -o build/obj/shell.o &&
 g++ -municode -mwindows -o build/collection.exe build/obj/*.o \
-    -ld2d1 -ldwrite -lwindowscodecs -lole32 -lxinput -lwinmm -luuid -lshell32 -lwinhttp -lbcrypt -lversion \
+    -ld2d1 -ldwrite -lwindowscodecs -lole32 -lxinput -luuid -lshell32 -lwinhttp -lbcrypt -lversion \
     -static -static-libgcc -static-libstdc++ 2>&1 | head -60
 echo build=$?
