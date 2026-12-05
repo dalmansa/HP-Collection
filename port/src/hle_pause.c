@@ -12,21 +12,23 @@
 #include <windows.h>
 
 static volatile LONG g_paused;
-extern void sub_00021C90_gen(void);
-extern void sub_00021D00_gen(void);
 
 int hppoa_GamePaused(void) { return InterlockedCompareExchange(&g_paused, 0, 0) != 0; }
 
 /* FSCommand "PauseGame" */
+#if 0  /* GoF: PoA 00021C90 has no counterpart found in GoF yet */
 void sub_00021C90(void)
 {
     sub_00021C90_gen();
     InterlockedExchange(&g_paused, 1);
 }
+#endif
 
 /* FSCommand "UnpauseGame" */
+#if 0  /* GoF: PoA 00021D00 has no counterpart found in GoF yet */
 void sub_00021D00(void)
 {
     sub_00021D00_gen();
     InterlockedExchange(&g_paused, 0);
 }
+#endif

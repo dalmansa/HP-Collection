@@ -67,9 +67,9 @@ static DWORD pad_read(DWORD port, XBOX_INPUT_STATE *s)
     return rc;
 }
 
-#define XPP_GAMEPAD_TYPE 0x002BF9F4u  /* g_DeviceType_Gamepad: Current, Change, Previous connected */
-#define XPP_TYPES_BEGIN  0x002BF924u  /* g_DeviceTypeInfoTableBegin .. End: the linked device types */
-#define XPP_TYPES_END    0x002BF92Cu
+#define XPP_GAMEPAD_TYPE 0x002B3194u  /* g_DeviceType_Gamepad: Current, Change, Previous connected */
+#define XPP_TYPES_BEGIN  0x002B30E4u  /* g_DeviceTypeInfoTableBegin .. End: the linked device types */
+#define XPP_TYPES_END    0x002B30ECu
 #define HANDLE_BASE      0x5ADE0010u  /* opaque handles, never dereferenced by the title */
 #define MAX_HANDLES      32
 
@@ -108,11 +108,20 @@ static void update_ports(void)
     LeaveCriticalSection(&g_pad_lock);
 }
 
+/* Set once the title has called XGetDevices. On the console the pads finish enumerating over USB a while after
+ * XInitDevices, in practice after the title's first XGetDevices; GoF opens a pad only on an insertion that
+ * XGetDeviceChanges reports after that call (XGetDevices makes the current set the baseline, sub_001DA3BF opens a
+ * port only from the insertion mask), so a pad reported before it was never opened and the language screen ignored
+ * it. The poller holds the first report until that call, or 3 s at most for a title that never makes it. */
+static volatile LONG g_title_got_devices;
+
 static DWORD WINAPI port_poller(LPVOID unused)
 {
+    DWORD t0 = GetTickCount();
     (void)unused;
     for (;;) {
         Sleep(250);
+        if (!g_title_got_devices && GetTickCount() - t0 < 3000) continue;
         update_ports();
     }
     return 0;
@@ -132,12 +141,12 @@ static int handle_port(uint32_t h)
 }
 
 /* XInitDevices(dwPreallocTypeCount, PreallocTypes) */
-extern void sub_002BFC0C_gen(void);
-void sub_002BFC0C(void)
+extern void sub_002B33CC_gen(void);
+void sub_002B33CC(void)
 {
     static int poller;
     if (!hle_on()) {
-        sub_002BFC0C_gen();
+        sub_002B33CC_gen();
         return;
     }
     InitializeCriticalSection(&g_pad_lock);
@@ -154,7 +163,7 @@ void sub_002BFC0C(void)
      * insertion from XGetDeviceChanges. HP:CoS set its per-port "connected" flag
      * (0x51E0BC + port * 0x38) only on that insertion; a pad already present at
      * XInitDevices was consumed by its boot-time XGetDevices, the flag stayed 0 and
-     * gameplay asked to connect a controller. The poller reports them 250 ms in. */
+     * gameplay asked to connect a controller. The poller reports them after the title's first XGetDevices (below). */
     if (!poller) {
         poller = 1;
         CloseHandle(CreateThread(NULL, 0, port_poller, NULL, 0, NULL));
@@ -163,8 +172,8 @@ void sub_002BFC0C(void)
 }
 
 /* XInputOpen(DeviceType, dwPort, dwSlot, pPollingParameters) -> HANDLE */
-extern void sub_002C096C_gen(void);
-void sub_002C096C(void)
+extern void sub_002BAC47_gen(void);
+void sub_002BAC47(void)
 {
     uint32_t type = ARG(0), port = ARG(1), slot = ARG(2);
     if (hle_on()) {
@@ -181,7 +190,7 @@ void sub_002C096C(void)
         }
         g_esp += 4 + 16;
     } else {
-        sub_002C096C_gen();
+        sub_002BAC47_gen();
     }
     if (trace_on())
         fprintf(stderr, "[PADTRACE] XInputOpen(type %08X, port %u, slot %u) = %08X\n",
@@ -189,13 +198,13 @@ void sub_002C096C(void)
 }
 
 /* XInputClose(hDevice) */
-extern void sub_002C09C2_gen(void);
+extern void sub_002BAC9D_gen(void);
 // xdk_port: anchored match (not a unique body): suspect this binding first (docs/bringup.md)
-void sub_002C09C2(void)
+void sub_002BAC9D(void)
 {
     int p;
     if (!hle_on()) {
-        sub_002C09C2_gen();
+        sub_002BAC9D_gen();
         return;
     }
     p = handle_index(ARG(0));
@@ -207,7 +216,7 @@ void sub_002C09C2(void)
 
 /* XInputGetCapabilities(hDevice, pCapabilities) -> DWORD. XINPUT_CAPABILITIES:
  * BYTE SubType, WORD Reserved (at 2), XINPUT_GAMEPAD In (at 4), XINPUT_RUMBLE Out (at 22). */
-extern void sub_002C09CE_gen(void);
+#if 0  /* GoF: PoA 002C09CE has no counterpart found in GoF yet */
 void sub_002C09CE(void)
 {
     uint32_t caps = ARG(1);
@@ -234,6 +243,7 @@ void sub_002C09CE(void)
     }
     g_esp += 4 + 8;
 }
+#endif
 
 extern int hppoa_MenuOpen(void);  /* scda/app/menu.cpp */
 extern void hppoa_PausePad(uint16_t *buttons, uint8_t *analog, int16_t *thumbs);  /* scda/app/menu.cpp */
@@ -319,8 +329,8 @@ static void get_state_direct(void)
 /* XInputGetState(hDevice, pState) -> DWORD. XINPUT_STATE: dwPacketNumber,
  * then XINPUT_GAMEPAD { wButtons, bAnalogButtons[8], sThumb* }. Logs every
  * change of result, buttons or the A/B/X/Y pressure, and a heartbeat. */
-extern void sub_002C0BA6_gen(void);
-void sub_002C0BA6(void)
+extern void sub_002BACA9_gen(void);
+void sub_002BACA9(void)
 {
     static uint32_t last_rc = 0xFFFFFFFF, last_btn = 0xFFFFFFFF, last_abxy = 0xFFFFFFFF, calls;
     static DWORD t0;
@@ -328,7 +338,7 @@ void sub_002C0BA6(void)
     if (hle_on())
         get_state_direct();
     else
-        sub_002C0BA6_gen();
+        sub_002BACA9_gen();
     if (!trace_on())
         return;
     calls++;
@@ -363,22 +373,23 @@ void sub_002C0BA6(void)
 }
 
 /* XGetDeviceChanges(DeviceType, pdwInsertions, pdwRemovals) -> BOOL */
-extern void sub_002C08FF_gen(void);
-void sub_002C08FF(void)
+extern void sub_002B40BF_gen(void);
+void sub_002B40BF(void)
 {
     uint32_t type = ARG(0), ins = ARG(1), rem = ARG(2);
-    sub_002C08FF_gen();
+    sub_002B40BF_gen();
     if (trace_on() && g_eax)
         fprintf(stderr, "[PADTRACE] XGetDeviceChanges(type %08X): insertions %08X removals %08X\n",
                 type, ins ? MEM32(ins) : 0, rem ? MEM32(rem) : 0);
 }
 
 /* XGetDevices(DeviceType) -> bitmask of connected ports */
-extern void sub_002C08DD_gen(void);
-void sub_002C08DD(void)
+extern void sub_002B409D_gen(void);
+void sub_002B409D(void)
 {
     uint32_t type = ARG(0);
-    sub_002C08DD_gen();
+    sub_002B409D_gen();
+    InterlockedExchange(&g_title_got_devices, 1);
     if (trace_on())
         fprintf(stderr, "[PADTRACE] XGetDevices(type %08X) = %08X\n", type, g_eax);
 }
@@ -425,7 +436,7 @@ static DWORD host_rumble(DWORD port, XBOX_VIBRATION v)
     return xbox_InputSetState(port, &v);
 }
 
-void sub_002C0C19(void)
+void sub_002BAD1C(void)
 {
     uint32_t fb = ARG(1);
     uint32_t caller = MEM32(g_esp);

@@ -67,6 +67,8 @@ const Entry kEntries[] = {
      "the EA and Warner Bros. logo movies at start-up are left out; false as the Xbox (not working in this beta yet)"},
     {"cutscene_skip", "RECOMP_CUTSCENE_SKIP", Kind::Bool, FIELD(cutscene_skip), 0, 0,
      "holding Start or Back for half a second fast-forwards a cutscene to its own end (muted, the picture held); false as the Xbox (not working in this beta yet)"},
+    {"settings_item", "RECOMP_SETTINGS_ITEM", Kind::Bool, FIELD(settings_item), 0, 0,
+     "the title menu's and the pause menu's Options have a PC Settings row that opens the settings page; false as the Xbox (from the menu's next load)"},
     {"cutscene_bars", nullptr, Kind::Bool, FIELD(cutscene_bars), 0, 0,
      "16:9: cutscenes fill the screen and keep the console's black bars over the picture (subtitles in the bottom one)"},
     {"debug_menu", "RECOMP_DEBUG_MENU", Kind::Bool, FIELD(debug_menu), 0, 0,
@@ -475,6 +477,7 @@ std::recursive_mutex& UiLock() {
 // hle_dsound.c, when the mixer starts: output channels
 extern "C" int app_Speakers(void) { return app::Get().speakers == 6 ? 6 : 2; }
 extern "C" int app_CutsceneSkip(void) { return app::Get().cutscene_skip; }
+extern "C" int app_SettingsItem(void) { return app::Get().settings_item; }
 extern "C" uint32_t app_FpsLimit(void) { return app::Get().fps_limit; }
 extern "C" int app_DebugMenu(void) { return app::Get().debug_menu; }
 extern "C" int app_IntroSkip(void) { return app::Get().intro_skip; }

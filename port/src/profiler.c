@@ -245,7 +245,18 @@ static DWORD WINAPI stack_thread(LPVOID unused)
 #ifdef RECOMP_CALL_PROFILE
     g_calls_t0 = GetTickCount();
 #endif
+    /* RECOMP_STACKS_AT=<first s>,<every s>,<count>: timed dumps into stacks.txt, as F11 (unattended runs) */
+    double at = 0, every = 0;
+    int left = 0;
+    const char *e = getenv("RECOMP_STACKS_AT");
+    if (e && sscanf(e, "%lf,%lf,%d", &at, &every, &left) < 3) left = 0;
+    const DWORD t0 = GetTickCount();
     for (;;) {
+        if (left > 0 && GetTickCount() - t0 >= (DWORD)(at * 1000)) {
+            stack_dump();
+            at += every;
+            if (--left == 0) fprintf(stderr, "[PROFILE] timed thread stacks written to stacks.txt\n");
+        }
 #ifdef RECOMP_CALL_PROFILE
         if (GetAsyncKeyState(VK_F7) & 1) calls_dump();
 #endif
@@ -253,7 +264,7 @@ static DWORD WINAPI stack_thread(LPVOID unused)
             stack_dump();
             fprintf(stderr, "[PROFILE] thread stacks appended to stacks.txt\n");
         }
-        Sleep(50);
+        Sleep(left > 0 ? 10 : 50);
     }
     return 0;
 }

@@ -7624,16 +7624,28 @@ static void bridge_NtCreateIoCompletion(void)
 /* --- NtCreateTimer (ordinal 194, 3 args = 12 bytes)
  * NTSTATUS NtCreateTimer(PHANDLE TimerHandle, POBJECT_ATTRIBUTES
  *                        ObjectAttributes, TIMER_TYPE TimerType);
- * Creates a manual-reset waitable timer and hands its token out through the
+ * Creates a waitable timer of the requested type and hands its token out through the
  * handle table, matching the NtCreateEvent/NtCreateMutant pattern. */
 static void bridge_NtCreateTimer(void)
 {
     HANDLE h;
 
     (void)STACK_ARG(1);
-    (void)STACK_ARG(2);
 
-    h = CreateWaitableTimerW(NULL, TRUE, NULL);
+    /* TimerType: NotificationTimer (0) stays signaled until set again,
+     * SynchronizationTimer (1) releases one waiter and resets.
+     * High resolution where the host has it: GoF's EA clock re-arms a 16.67 ms
+     * relative timer every tick, and at the default millisecond granularity
+     * each tick came late (rounded up), so the clock ran slow and uneven. */
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+    h = CreateWaitableTimerExW(NULL, NULL,
+                               CREATE_WAITABLE_TIMER_HIGH_RESOLUTION |
+                               (STACK_ARG(2) == 0 ? CREATE_WAITABLE_TIMER_MANUAL_RESET : 0),
+                               TIMER_ALL_ACCESS);
+    if (!h)  /* hosts before Windows 10 1803 */
+        h = CreateWaitableTimerW(NULL, STACK_ARG(2) == 0, NULL);
     if (!h) {
         fprintf(stderr, "  [KERNEL] NtCreateTimer: CreateWaitableTimerW failed (error %u)\n",
                 GetLastError());
@@ -7792,18 +7804,54 @@ static void bridge_NtSetIoCompletion(void)
     g_eax = 0;
 }
 
-/* --- NtSetTimerEx (ordinal 229, 8 args = 32 bytes) --- */
+/* --- NtSetTimerEx (ordinal 229, 8 args = 32 bytes)
+ * NTSTATUS NtSetTimerEx(HANDLE TimerHandle, PLARGE_INTEGER DueTime,
+ *                       PTIMER_APC_ROUTINE TimerApcRoutine, KPROCESSOR_MODE ApcMode,
+ *                       PVOID TimerContext, BOOLEAN ResumeTimer, LONG Period,
+ *                       PBOOLEAN PreviousState);
+ *
+ * XAPI's SetWaitableTimer. A stub that succeeded without arming anything left
+ * every waitable timer unsignaled for good: Goblet of Fire's EA timing thread
+ * (0x001D4B8B) waits on one, re-armed each period, and counts the periods into
+ * the tick its movie player and sound code read as the clock, so the clock
+ * stood still and the EA logo movie waited for its first frame forever.
+ *
+ * DueTime is in 100 ns units, negative for relative and positive for an
+ * absolute system time, the FILETIME scale KeQuerySystemTime reports here, so
+ * it goes to the host timer as it is. Period is in milliseconds. The console has
+ * no suspend, so ResumeTimer has nothing to do. A completion APC would have to
+ * run guest code on the waiting thread, which nothing here does yet: logged. */
 static void bridge_NtSetTimerEx(void)
 {
-    (void)STACK_ARG(0);
-    (void)STACK_ARG(1);
-    (void)STACK_ARG(2);
-    (void)STACK_ARG(3);
-    (void)STACK_ARG(4);
-    (void)STACK_ARG(5);
-    (void)STACK_ARG(6);
-    (void)STACK_ARG(7);
-    g_eax = 0;
+    HANDLE h = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t due_va = STACK_ARG(1);
+    uint32_t apc = STACK_ARG(2);
+    LONG period = (LONG)STACK_ARG(6);
+    uint32_t prev_va = STACK_ARG(7);
+    LARGE_INTEGER due;
+
+    if (!h) {
+        g_eax = 0xC0000008u;  /* STATUS_INVALID_HANDLE */
+        return;
+    }
+    if (!due_va) {
+        g_eax = 0xC000000Du;  /* STATUS_INVALID_PARAMETER */
+        return;
+    }
+    if (apc) {
+        static int warned;
+        if (!warned++)
+            fprintf(stderr, "  [KERNEL] NtSetTimerEx: completion routine 0x%08X not run (unsupported)\n", apc);
+    }
+    if (prev_va)
+        BRIDGE_MEM8(prev_va) = WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
+    memcpy(&due, XBOX_TO_NATIVE(due_va), sizeof(due));
+    if (!SetWaitableTimer(h, &due, period > 0 ? period : 0, NULL, NULL, FALSE)) {
+        fprintf(stderr, "  [KERNEL] NtSetTimerEx: SetWaitableTimer failed (error %u)\n", GetLastError());
+        g_eax = 0xC0000001u;  /* STATUS_UNSUCCESSFUL */
+        return;
+    }
+    g_eax = 0;  /* STATUS_SUCCESS */
 }
 
 /* --- NtSignalAndWaitForSingleObjectEx (ordinal 230, 5 args = 20 bytes) --- */

@@ -122,7 +122,7 @@ static void hor_plus(uint32_t m)
     for (int i = 0; i < 16; i += 4) MEMF(m + 4 * i) *= 0.75f;
 }
 
-extern void sub_000376E0_gen(void);
+#if 0  /* GoF: PoA 000376E0 has no counterpart found in GoF yet */
 void sub_000376E0(void)
 {
     uint32_t cam = ecx, out = ARG(0), caller = MEM32(g_esp);
@@ -142,8 +142,9 @@ void sub_000376E0(void)
     sub_000376E0_gen();
     if (persp && hppoa_Widescreen()) hor_plus(out);
 }
+#endif
 
-extern void sub_00037000_gen(void);
+#if 0  /* GoF: PoA 00037000 has no counterpart found in GoF yet */
 void sub_00037000(void)
 {
     uint32_t out = ecx, caller = MEM32(g_esp);
@@ -154,13 +155,15 @@ void sub_00037000(void)
     sub_00037000_gen();
     if (hppoa_Widescreen()) hor_plus(out);
 }
+#endif
 
-extern void sub_000518D0_gen(void);
+#if 0  /* GoF: PoA 000518D0 has no counterpart found in GoF yet */
 void sub_000518D0(void)
 {
     sub_000518D0_gen();
     if (hppoa_Widescreen()) hor_plus(0x002FAA78u);
 }
+#endif
 
 /* xboxrecomp: 60 fps. PoA's frame timer sub_001A7450 (this = 0x38BA6C, ticked once a frame) keeps the game clock at
  * +4 that about 70 callers read through sub_001A8C30 (ms): it adds the real time elapsed, but at least the minimum
@@ -177,7 +180,7 @@ void sub_000518D0(void)
  * docs/bringup.md, "60 fps". */
 extern uint32_t app_FpsLimit(void); /* scda/app/app.cpp: 0 the game's rate, 30, 60, 1000 unlocked */
 
-extern void sub_001A7450_gen(void);
+#if 0  /* GoF: PoA 001A7450 has no counterpart found in GoF yet */
 void sub_001A7450(void)
 {
     static uint32_t game_floor, ours;
@@ -205,4 +208,48 @@ void sub_001A7450(void)
             real0 = now, game0 = MEM32(t + 4), frames0 = MEM32(t);
         }
     }
+}
+#endif
+
+/* xboxrecomp: true 16:9 (Hor+) for Goblet of Fire. Its camera (the object at +0x140 of the scene's renderer) keeps a
+ * vertical field of view and an aspect: sub_000CF260 stores the aspect at +0x1E8, sub_000CF210 takes the field of view
+ * and derives the horizontal half angle from both (+0x1E0, the culling's), and sub_000CF7F0 builds the projection with
+ * m[5] = cot(fov/2) and m[0] = m[5] / aspect. The renderer's per-frame setup (sub_000B7B80) passes 4/3 (0x2C6D5C) to
+ * sub_000CF260 and then the field of view to sub_000CF210, for each of its 16 cameras. In 16:9 the aspect becomes 16/9:
+ * the same vertical view, wider at the sides, and the culling follows. The 640x480 frame is shown 16:9 wide. */
+extern void sub_000CF260_gen(void);
+void sub_000CF260(void)
+{
+    if (hppoa_Widescreen()) MEMF(g_esp + 4) *= 4.0f / 3.0f;  /* thiscall (this = camera, aspect) */
+    sub_000CF260_gen();
+}
+
+/* xboxrecomp: frame rates above 60 for Goblet of Fire. Its main loop (sub_0009AB30) calls the scheduler sub_00048870
+ * over and over: the time is KeTickCount in ms as 16.16 fixed point (sub_000486F0), the game logic ticks every
+ * 0x00343540 (20 Hz, set by sub_0009ABE0 through sub_00048A50) and the frame is drawn every 0x00343538 (1 / the float
+ * at 0x0037C740, 60, set by sub_00048A50, sub_00048A30 and sub_00048A10). Drawing interpolates between the last two
+ * logic ticks (sub_0003F190: (now - previous tick) / (last tick - previous tick)), so a shorter draw period gives
+ * smoother frames at the same game speed. With fps_limit above 60 the draw period becomes 1 / fps_limit (1 ms when
+ * unlocked) before each scheduler pass, and the game's own period comes back when the limit is 60 or less; the Swap
+ * HLE still paces each frame. */
+extern void sub_00048870_gen(void);
+void sub_00048870(void)
+{
+    static uint32_t game_lo, game_hi, ours_lo, ours_hi, active;
+    const uint32_t period = 0x00343538u;  /* int64, ms << 16 */
+    uint32_t fps = app_FpsLimit();
+    if (fps > 60) {
+        if (!active || MEM32(period) != ours_lo || MEM32(period + 4) != ours_hi)  /* the game set it */
+            game_lo = MEM32(period), game_hi = MEM32(period + 4);
+        double ms = 1000.0 / (double)fps;
+        uint64_t fixed = (uint64_t)(ms * 65536.0);
+        ours_lo = (uint32_t)fixed, ours_hi = (uint32_t)(fixed >> 32);
+        MEM32(period) = ours_lo, MEM32(period + 4) = ours_hi;
+        active = 1;
+    } else if (active) {
+        if (MEM32(period) == ours_lo && MEM32(period + 4) == ours_hi)
+            MEM32(period) = game_lo, MEM32(period + 4) = game_hi;
+        active = 0;
+    }
+    sub_00048870_gen();
 }

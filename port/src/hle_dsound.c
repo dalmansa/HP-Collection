@@ -132,6 +132,9 @@ typedef struct {
     /* ADPCM block cache */
     int64_t block;
     int16_t decoded[65 * 8];
+    /* RECOMP_DSOUND_LAPS: what this looping voice read last lap, to count reads of data the title had not rewritten */
+    uint8_t *shadow; uint32_t shadow_bytes;
+    uint32_t stale, fresh;
 } Voice;
 
 typedef struct {
@@ -433,6 +436,10 @@ static void render6(float *out, uint32_t frames)
     LeaveCriticalSection(&g_lock);
 }
 
+static void lap_check(Voice *v, uint32_t f);  /* RECOMP_DSOUND_LAPS, below */
+static void lap_report(void);
+static void ea_tick_watch(void);
+
 static void render(float *out, uint32_t frames)
 {
     if (g_oc == 6) {
@@ -504,6 +511,7 @@ static void render(float *out, uint32_t frames)
                     f = (uint32_t)v->pos;
                 }
                 if (!v->data) break;
+                lap_check(v, f);
                 a = sample(v, v->data, f, 0);
                 b = sample(v, v->data, f, 1);
                 nx = f + 1 < end ? f + 1 : v->looping && end ? (v->loop_len ? frames_of(v, v->loop_start) : 0) : f;
@@ -669,9 +677,11 @@ static DWORD WINAPI mixer_thread(LPVOID unused)
             }
             if (st.BuffersQueued == 0 && g_mixed > (unsigned)g_out_bufs) g_dry++;  /* the device played everything: a gap */
             g_mixed++;
+            ea_tick_watch();
             {
                 DWORD now_ms = GetTickCount();
                 if (now_ms - g_report_ms >= 10000) {
+                    lap_report();
                     if (g_dry || g_clipped)
                         fprintf(stderr, "[DSOUND] last %lus: %u output underruns, %u clipped samples\n",
                                 (unsigned long)((now_ms - g_report_ms) / 1000), g_dry, g_clipped);
@@ -769,7 +779,81 @@ static void free_voice(Voice *v)
     for (int i = 0; i < MAX_VOICES; i++)
         if (g_voices[i] == v) g_voices[i] = NULL;
     xbox_HeapFree(v->obj);
+    free(v->shadow);
     free(v);
+}
+
+/* RECOMP_DSOUND_LAPS=1 (diagnostic): a looping PCM voice that a title refills behind the play cursor (GoF's EA mixer
+ * writes its 5.1 mix into a 50 ms ring) is read frame by frame against what was read there one lap before. Equal,
+ * non-silent frames were not rewritten in time: the mixer lapped the title, heard as choppy sound. */
+static int g_laps = -1;
+
+static void lap_check(Voice *v, uint32_t f)
+{
+    const uint8_t *now;
+    if (g_laps < 0) {
+        const char *e = getenv("RECOMP_DSOUND_LAPS");
+        g_laps = e && *e && *e != '0';
+    }
+    if (!g_laps || v->tag != 1 || !v->looping || !v->data || v->bytes > (1u << 20) || (f + 1) * v->align > v->bytes) return;
+    if (v->shadow && v->shadow_bytes != v->bytes) { free(v->shadow); v->shadow = NULL; }
+    if (!v->shadow) v->shadow = (uint8_t *)calloc(1, v->shadow_bytes = v->bytes);
+    if (!v->shadow) return;
+    now = (const uint8_t *)XBOX_PTR(v->data + f * v->align);
+    {
+        int silent = 1;
+        for (uint32_t i = 0; i < v->align; i++)
+            if (now[i]) silent = 0;
+        if (!silent) {
+            if (memcmp(now, v->shadow + f * v->align, v->align) == 0) v->stale++;
+            else v->fresh++;
+        }
+    }
+    memcpy(v->shadow + f * v->align, now, v->align);
+}
+
+/* with RECOMP_DSOUND_LAPS: GoF's EA clock (thread 0x001D4B8B counts its 60 Hz timer into 0x00438BAC and runs the
+ * sound code's tick handlers) watched from the mixer, every block: ticks per second, the longest gap, gaps over 33 ms */
+static LARGE_INTEGER g_ea_freq, g_ea_last, g_ea_t0;
+static uint32_t g_ea_seen, g_ea_ticks0, g_ea_long;
+static double g_ea_worst;
+static void ea_tick_watch(void)
+{
+    LARGE_INTEGER now;
+    uint32_t t;
+    if (g_laps <= 0) return;
+    QueryPerformanceCounter(&now);
+    if (!g_ea_freq.QuadPart) QueryPerformanceFrequency(&g_ea_freq), g_ea_last = g_ea_t0 = now;
+    t = MEM32(0x00438BACu);
+    if (t != g_ea_seen) {
+        double gap = (double)(now.QuadPart - g_ea_last.QuadPart) * 1000.0 / (double)g_ea_freq.QuadPart;
+        if (gap > g_ea_worst) g_ea_worst = gap;
+        if (gap > 33.0) g_ea_long++;
+        g_ea_seen = t, g_ea_last = now;
+    }
+}
+
+static void lap_report(void)
+{
+    if (g_laps <= 0) return;
+    if (g_ea_freq.QuadPart) {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        double s = (double)(now.QuadPart - g_ea_t0.QuadPart) / (double)g_ea_freq.QuadPart;
+        fprintf(stderr, "[DSOUND] EA clock: %.2f ticks/s, longest gap %.1f ms, %u gaps over 33 ms\n",
+                (double)(g_ea_seen - g_ea_ticks0) / s, g_ea_worst, g_ea_long);
+        g_ea_t0 = now, g_ea_ticks0 = g_ea_seen, g_ea_worst = 0, g_ea_long = 0;
+    }
+    EnterCriticalSection(&g_lock);
+    for (int i = 0; i < MAX_VOICES; i++) {
+        Voice *v = g_voices[i];
+        if (v && (v->stale || v->fresh)) {
+            fprintf(stderr, "[DSOUND] laps: voice %08X (%u bytes, %u ch) read %u stale / %u new frames\n", v->obj,
+                    v->bytes, v->channels, v->stale, v->fresh);
+            v->stale = v->fresh = 0;
+        }
+    }
+    LeaveCriticalSection(&g_lock);
 }
 
 static void init_lock(void)
@@ -809,10 +893,10 @@ static void run_callbacks(uint32_t only_voice, int all)
 /* ── Device ─────────────────────────────────────────────────────────────── */
 
 /* DirectSoundCreate(pguid, ppDirectSound, pUnkOuter) */
-extern void sub_002B874A_gen(void);
-void sub_002B874A(void)
+extern void sub_002ABDFF_gen(void);
+void sub_002ABDFF(void)
 {
-    FALLBACK(002B874A);
+    FALLBACK(002ABDFF);
     EnterCriticalSection(&g_lock);
     start();
     if (!g_ds) {
@@ -826,8 +910,8 @@ void sub_002B874A(void)
 }
 
 /* IDirectSound_Release(this) */
-extern void sub_002B6962_gen(void);
-void sub_002B6962(void) { FALLBACK(002B6962); ret_stdcall(0, 1); }
+extern void sub_002A9F8B_gen(void);
+void sub_002A9F8B(void) { FALLBACK(002A9F8B); ret_stdcall(0, 1); }
 
 /* DirectSoundUseFullHRTF(), DirectSoundOverrideSpeakerConfig(dwSpeakerConfig): HRTF is not reproduced */
 #if 0  /* PoA: hp1 001A5FD6 has no match in PoA yet (docs/bringup.md) */
@@ -873,22 +957,22 @@ void sub_001A6DF2(void) { FALLBACK(001A6DF2); ret_stdcall(S_OK_, 1); }
 #endif
 
 /* IDirectSound_SetMixBinHeadroom(this, dwMixBin, dwHeadroom): per-bin headroom is not reproduced */
-extern void sub_002B752F_gen(void);
+extern void sub_002AAC00_gen(void);
 // xdk_port: XbSymbolDatabase signature match; ret 0xC
-void sub_002B752F(void) { FALLBACK(002B752F); ret_stdcall(S_OK_, 3); }
+void sub_002AAC00(void) { FALLBACK(002AAC00); ret_stdcall(S_OK_, 3); }
 
 /* IDirectSound_SetI3DL2Listener(this, pds3dl, dwApply): no room reverb here */
-extern void sub_002B8584_gen(void);
+extern void sub_002ABC39_gen(void);
 // xdk_port: anchored match; body checked (I3DL2 index, DS3D_DEFERRED): docs/bringup.md, "M4 binding audit"
-void sub_002B8584(void) { FALLBACK(002B8584); ret_stdcall(S_OK_, 3); }
+void sub_002ABC39(void) { FALLBACK(002ABC39); ret_stdcall(S_OK_, 3); }
 
 /* IDirectSound_DownloadEffectsImage(this, pvImageBuffer, dwImageSize,
  * pImageLoc, ppImageDesc). Effects run on the console's DSP and are not
  * reproduced; the title gets a zeroed descriptor with no effects. */
-extern void sub_002B7508_gen(void);
-void sub_002B7508(void)
+extern void sub_002AABAF_gen(void);
+void sub_002AABAF(void)
 {
-    FALLBACK(002B7508);
+    FALLBACK(002AABAF);
     if (ARG(4)) {
         uint32_t desc = xbox_HeapAlloc(0x400, 16);
         memset((void *)XBOX_PTR(desc), 0, 0x400);
@@ -896,6 +980,18 @@ void sub_002B7508(void)
     }
     TRACE("DownloadEffectsImage(%u bytes): not reproduced", ARG(2));
     ret_stdcall(S_OK_, 5);
+}
+
+/* IDirectSound_SetEffectData(this, dwEffectIndex, dwOffset, pvData, dwDataSize, dwApply): the parameters of an
+ * effect in the image above, which is not reproduced. GoF's EA audio calls it (0x001E0CED, reverb send levels);
+ * the XDK body reads the device's DSP through the object, which here is the zeroed stand-in from
+ * DirectSoundCreate, and would write the data through whatever that read gave. */
+extern void sub_002AABD6_gen(void);
+void sub_002AABD6(void)
+{
+    FALLBACK(002AABD6);
+    TRACE("SetEffectData(effect %u, offset %u, %u bytes): not reproduced", ARG(1), ARG(2), ARG(4));
+    ret_stdcall(S_OK_, 6);
 }
 
 /* DirectSoundDoWork() */
@@ -941,8 +1037,8 @@ static uint32_t new_buffer(uint32_t desc, uint32_t out)
 }
 
 /* IDirectSound_CreateSoundBuffer(this, pdsbd, ppBuffer, pUnkOuter) */
-extern void sub_002B8560_gen(void);
-void sub_002B8560(void) { FALLBACK(002B8560); ret_stdcall(new_buffer(ARG(1), ARG(2)), 4); }
+extern void sub_002ABC15_gen(void);
+void sub_002ABC15(void) { FALLBACK(002ABC15); ret_stdcall(new_buffer(ARG(1), ARG(2)), 4); }
 
 /* One buffer method: look the voice up under the lock, run the body. */
 typedef uint32_t (*buf_fn)(Voice *v);
@@ -989,11 +1085,16 @@ BUFFER(SetBufferData)
     return S_OK_;
 }
 
-/* Play(this, dwReserved1, dwReserved2, dwFlags): DSBPLAY_LOOPING = 1, DSBPLAY_FROMSTART = 2 */
+/* Play(this, dwReserved1, dwReserved2, dwFlags): DSBPLAY_LOOPING = 1, DSBPLAY_FROMSTART = 2.
+ * Play starts a paused voice (as in hp3, "Sound effects going quiet"). GoF's EA audio stops a one-shot voice with
+ * PauseEx(.., DSBPAUSE_PAUSE) and never resumes one; it plays the buffer again with new data (trace 2026-12-05: 222
+ * PauseEx, all PAUSE, then SetBufferData + Play on the same buffer). Left paused, those plays were silent: spells and
+ * most effects missing. */
 BUFFER(Play)
 {
-    if (!v->playing || v->fading_out) v->has_gain = 0;  /* a start ramps up from silence */
+    if (!v->playing || v->fading_out || v->paused) v->has_gain = 0;  /* a start ramps up from silence */
     v->fading_out = 0;
+    v->paused = 0;
     v->playing = 1;
     v->looping = ARG(3) & 1;
     if (ARG(3) & 2) v->pos = 0;
@@ -1029,6 +1130,7 @@ BUFFER(GetCurrentPosition)
     uint32_t p = bytes_of(v, (uint32_t)v->pos);
     if (ARG(1)) MEM32(ARG(1)) = p;
     if (ARG(2)) MEM32(ARG(2)) = v->bytes ? (p + bytes_of(v, ADPCM_FRAMES * 4)) % v->bytes : 0;
+    TRACE("  play cursor %u of %u (playing %d paused %d looping %d)", p, v->bytes, v->playing, v->paused, v->looping);
     return S_OK_;
 }
 
@@ -1062,7 +1164,7 @@ BUFFER(SetVolume)
 }
 
 /* SetMixBinVolumes(this, pMixBins): DSMIXBINS { count, pairs[] of { bin, volume } }, the volumes only: the XDK
- * (0x002B6B45) stores each pair's volume in the voice's per-bin table and keeps the voice's bins */
+ * (0x002AA217) stores each pair's volume in the voice's per-bin table and keeps the voice's bins */
 BUFFER(SetMixBinVolumes)
 {
     uint32_t mixbins = ARG(1), n, pairs;
@@ -1166,10 +1268,10 @@ BUFFER(SetFormat)
 /* ── Streams: the object carries the XDK's own vtables ──────────────────── */
 
 /* DirectSoundCreateBuffer(pdsbd, ppBuffer). M1 bound this address as DirectSoundCreateStream: hp1's CreateStream
- * is the same bytes calling CDirectSound::CreateSoundStream, while PoA's calls CreateSoundBuffer 0x002B83A1
+ * is the same bytes calling CDirectSound::CreateSoundStream, while PoA's calls CreateSoundBuffer 0x002ABA56
  * (XbSymbolDatabase names both; xdk_port now drops such look-alikes as callee-conflict). PoA creates no streams. */
-extern void sub_002B8791_gen(void);
-void sub_002B8791(void) { FALLBACK(002B8791); ret_stdcall(new_buffer(ARG(0), ARG(1)), 2); }
+extern void sub_002ABE46_gen(void);
+void sub_002ABE46(void) { FALLBACK(002ABE46); ret_stdcall(new_buffer(ARG(0), ARG(1)), 2); }
 
 /* Flush: every queued packet completes as flushed, and the stream's pending
  * callbacks go to the calling thread before the call returns. */
@@ -1324,36 +1426,36 @@ STREAM(Pause)
 /* ── Entry points: literal definitions, so --exclude-manual finds them ──── */
 
 /* IDirectSoundBuffer_* */
-extern void sub_002B6978_gen(void);
-void sub_002B6978(void) { buffer_call(sub_002B6978_gen, buf_Release, "Release", 1); }
-extern void sub_002B7FAE_gen(void);
+extern void sub_002A9FA1_gen(void);
+void sub_002A9FA1(void) { buffer_call(sub_002A9FA1_gen, buf_Release, "Release", 1); }
+extern void sub_002AB67F_gen(void);
 // xdk_port: whole-library run match; body checked (compares the old pointer/size): docs/bringup.md, "M4 binding audit"
-void sub_002B7FAE(void) { buffer_call(sub_002B7FAE_gen, buf_SetBufferData, "SetBufferData", 3); }
-extern void sub_002B75A3_gen(void);
-// xdk_port: anchored match; body checked (dwFlags bits 1/2 tested in 0x002BC203): docs/bringup.md, "M4 binding audit"
-void sub_002B75A3(void) { buffer_call(sub_002B75A3_gen, buf_Play, "Play", 4); }
-extern void sub_002B75C7_gen(void);
-void sub_002B75C7(void) { buffer_call(sub_002B75C7_gen, buf_Stop, "Stop", 1); }
-extern void sub_002B761F_gen(void);
+void sub_002AB67F(void) { buffer_call(sub_002AB67F_gen, buf_SetBufferData, "SetBufferData", 3); }
+extern void sub_002AAC74_gen(void);
+// xdk_port: anchored match; body checked (dwFlags bits 1/2 tested in 0x002AF9B5): docs/bringup.md, "M4 binding audit"
+void sub_002AAC74(void) { buffer_call(sub_002AAC74_gen, buf_Play, "Play", 4); }
+extern void sub_002AAC98_gen(void);
+void sub_002AAC98(void) { buffer_call(sub_002AAC98_gen, buf_Stop, "Stop", 1); }
+extern void sub_002AACF0_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002B761F(void) { buffer_call(sub_002B761F_gen, buf_SetLoopRegion, "SetLoopRegion", 3); }
-extern void sub_002B763F_gen(void);
+void sub_002AACF0(void) { buffer_call(sub_002AACF0_gen, buf_SetLoopRegion, "SetLoopRegion", 3); }
+extern void sub_002AAD10_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002B763F(void) { buffer_call(sub_002B763F_gen, buf_GetStatus, "GetStatus", 2); }
-extern void sub_002B767B_gen(void);
+void sub_002AAD10(void) { buffer_call(sub_002AAD10_gen, buf_GetStatus, "GetStatus", 2); }
+extern void sub_002AAD4C_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002B767B(void) { buffer_call(sub_002B767B_gen, buf_SetCurrentPosition, "SetCurrentPosition", 2); }
-extern void sub_002B7587_gen(void);
-/* xboxrecomp: SetMixBinVolumes, not SetVolume as the anchored xdk_port match had it: its body (0x002B74BA ->
- * 0x002B6C64) loops over a DSMIXBINS. Read as SetVolume, the pointer became +inf dB: the gameplay pops and NaN
+void sub_002AAD4C(void) { buffer_call(sub_002AAD4C_gen, buf_SetCurrentPosition, "SetCurrentPosition", 2); }
+extern void sub_002AAC58_gen(void);
+/* xboxrecomp: SetMixBinVolumes, not SetVolume as the anchored xdk_port match had it: its body (0x002AAB61 ->
+ * 0x002AA336) loops over a DSMIXBINS. Read as SetVolume, the pointer became +inf dB: the gameplay pops and NaN
  * silences (docs/bringup.md, "M3 audio pops") */
-void sub_002B7587(void) { buffer_call(sub_002B7587_gen, buf_SetMixBinVolumes, "SetMixBinVolumes", 2); }
-extern void sub_002B7A60_gen(void);
+void sub_002AAC58(void) { buffer_call(sub_002AAC58_gen, buf_SetMixBinVolumes, "SetMixBinVolumes", 2); }
+extern void sub_002AB131_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002B7A60(void) { buffer_call(sub_002B7A60_gen, buf_SetFrequency, "SetFrequency", 2); }
-extern void sub_002B7A7C_gen(void);
+void sub_002AB131(void) { buffer_call(sub_002AB131_gen, buf_SetFrequency, "SetFrequency", 2); }
+extern void sub_002AB14D_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002B7A7C(void) { buffer_call(sub_002B7A7C_gen, buf_SetMixBins, "SetMixBins", 2); }
+void sub_002AB14D(void) { buffer_call(sub_002AB14D_gen, buf_SetMixBins, "SetMixBins", 2); }
 
 #if 0  /* PoA: hp1 001A7827 has no match in PoA yet (docs/bringup.md) */
 void sub_001A7827(void) { buffer_call(sub_001A7827_gen, buf_SetMaxDistance, "SetMaxDistance", 3); }
@@ -1384,21 +1486,21 @@ void sub_001A7F37(void) { buffer_call(sub_001A7F37_gen, buf_SetFormat, "SetForma
 #endif
 
 /* by XbSymbolDatabase 5849 signatures; each ret n checked (docs/bringup.md) */
-extern void sub_002B765B_gen(void);
+extern void sub_002AAD2C_gen(void);
 // xdk_port: XbSymbolDatabase signature, callee match (hp2) agrees
-void sub_002B765B(void) { buffer_call(sub_002B765B_gen, buf_GetCurrentPosition, "GetCurrentPosition", 3); }
-extern void sub_002B7603_gen(void);
+void sub_002AAD2C(void) { buffer_call(sub_002AAD2C_gen, buf_GetCurrentPosition, "GetCurrentPosition", 3); }
+extern void sub_002AACD4_gen(void);
 // xdk_port: XbSymbolDatabase signature match
-void sub_002B7603(void) { buffer_call(sub_002B7603_gen, buf_Pause, "Pause", 2); }
-extern void sub_002B75DF_gen(void);
+void sub_002AACD4(void) { buffer_call(sub_002AACD4_gen, buf_Pause, "Pause", 2); }
+extern void sub_002AACB0_gen(void);
 // xdk_port: XbSymbolDatabase signature match
-void sub_002B75DF(void) { buffer_call(sub_002B75DF_gen, buf_PauseEx, "PauseEx", 4); }
-extern void sub_002B756B_gen(void);
+void sub_002AACB0(void) { buffer_call(sub_002AACB0_gen, buf_PauseEx, "PauseEx", 4); }
+extern void sub_002AAC3C_gen(void);
 // xdk_port: XbSymbolDatabase signature match
-void sub_002B756B(void) { buffer_call(sub_002B756B_gen, buf_Ignore, "SetFilter", 2); }
-extern void sub_002B754F_gen(void);
+void sub_002AAC3C(void) { buffer_call(sub_002AAC3C_gen, buf_Ignore, "SetFilter", 2); }
+extern void sub_002AAC20_gen(void);
 // xdk_port: XbSymbolDatabase signature match
-void sub_002B754F(void) { buffer_call(sub_002B754F_gen, buf_Ignore, "SetEG", 2); }
+void sub_002AAC20(void) { buffer_call(sub_002AAC20_gen, buf_Ignore, "SetEG", 2); }
 
 /* CDirectSoundStream_*, reached through the stream vtable */
 #if 0  /* PoA: hp1 001A6696 has no match in PoA yet (docs/bringup.md) */
@@ -1481,3 +1583,50 @@ void sub_001A6EC9(void)
     sub_001A6943();
 }
 #endif
+
+/* xboxrecomp: Goblet of Fire's EA sound clock. Its thread (0x001D4B8B) waits on a timer, counts the tick into
+ * 0x00438BAC, runs the sound code's tick handlers and re-arms the timer with the same relative time (0x00328BB8)
+ * through XAPI's SetWaitableTimer (sub_000F7E20). On the console the thread runs as soon as the timer fires, so the
+ * clock keeps its rate; here every tick came late by the host's wake-up and by waits on the EA lock, and the clock
+ * ran 85-89 ticks a second in the movies (97 in play) with gaps up to 41 ms, so the mixer's 50 ms ring went stale
+ * and the movies crackled (RECOMP_DSOUND_LAPS). Each re-arm of that timer now aims at the next tick of a fixed grid
+ * (previous tick + period) instead of a full period from now; after a stall of more than 8 ticks the grid restarts. */
+extern void sub_000F7E20_gen(void);
+void sub_000F7E20(void)
+{
+    static LARGE_INTEGER freq;
+    static int64_t next, last_period;
+    const uint32_t due = MEM32(g_esp + 8);  /* SetWaitableTimer(timer, due, period, apc, context, resume) */
+    if (due != 0x00328BB8u || MEM32(g_esp + 4) != MEM32(0x00328BA8u) || (int32_t)MEM32(due + 4) >= 0) {
+        sub_000F7E20_gen();
+        return;
+    }
+    const uint32_t lo = MEM32(due), hi = MEM32(due + 4);
+    const int64_t rel = -(int64_t)(((uint64_t)hi << 32) | lo);  /* 100 ns units */
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    const int64_t period = rel * freq.QuadPart / 10000000;
+    if (!next || period != last_period || now.QuadPart - next > period * 8) next = now.QuadPart;
+    last_period = period;
+    next += period;
+    int64_t left = next - now.QuadPart;
+    left = left > 0 ? left * 10000000 / freq.QuadPart : 0;
+    if (left < 1) left = 1;
+    const uint64_t v = (uint64_t)-left;
+    MEM32(due) = (uint32_t)v, MEM32(due + 4) = (uint32_t)(v >> 32);
+    sub_000F7E20_gen();
+    if (MEM32(due) == (uint32_t)v && MEM32(due + 4) == (uint32_t)(v >> 32))  /* unless shutdown cleared it meanwhile */
+        MEM32(due) = lo, MEM32(due + 4) = hi;
+}
+
+/* xboxrecomp: the movie player's wait for its next frame (sub_0006BEF0) loops on sub_000DADA0, which reads the
+ * stream's audio position under the EA lock, and EA's main-thread service, without a pause: about 350,000 lock
+ * round trips a second. On the single-core console the higher-priority sound clock preempts it; on the host the
+ * clock thread queued behind it for the lock. While the frame is not due yet the loop now gives up 1 ms. */
+extern void sub_000DADA0_gen(void);
+void sub_000DADA0(void)
+{
+    sub_000DADA0_gen();
+    if (!(g_eax & 0xFF)) Sleep(1);
+}

@@ -83,7 +83,7 @@ extern ptrdiff_t g_xbox_mem_offset;
  * TODO: Set these from your xbe_parser output.
  * Run: py -3 -m tools.xbe_parser game/default.xbe
  */
-#define YOUR_GAME_ENTRY_POINT   0x000111DB  /* XBE entry point VA (mainCRTStartup), PoA USA */
+#define YOUR_GAME_ENTRY_POINT   0x000F3863  /* XBE entry point VA (mainCRTStartup), GoF EUR */
 #define YOUR_GAME_XBE_PATH      "game\\default.xbe"
 #define YOUR_GAME_DIR            "game"
 
@@ -304,7 +304,7 @@ static DWORD WINAPI prof_thread(LPVOID arg)
     }
     FILE *f = fopen("profile_rips.txt", "w");
     if (!f) return 0;
-    fprintf(f, "# %llu samples\n", (unsigned long long)total);
+    fprintf(f, "# %llu samples, exe at %p\n", (unsigned long long)total, (void *)GetModuleHandleW(NULL));
     for (;;) {  /* most frequent first */
         int best = -1;
         for (int i = 0; i < kSlots; i++)
@@ -604,12 +604,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         hppoa_TrainerInit();
     }
 
-    /* GPU fence. D3D's push-buffer wait (guest 0x0026C540, D3D_BlockOnTime) spins until the
+    /* GPU fence. D3D's push-buffer wait (guest D3D_BlockOnTime) spins until the
      * time stamp the GPU has completed -- *(dev+0x30) points at it -- catches
      * up with the one it last inserted at dev+0x2C. Nothing here runs a GPU to
      * write it, so mirror the inserted stamp into it. The device pointer is
-     * the global D3D CreateDevice stores at 0x00275FE8. */
-    xbox_Nv2aMirrorFence(0x00275FE8u, 0x2Cu, 0x30u);
+     * the global D3D CreateDevice stores at (GoF EUR 0x002A6CC8). */
+    xbox_Nv2aMirrorFence(0x002A6CC8u, 0x2Cu, 0x30u);  /* GoF EUR: D3D__pDevice */
 
     /* Step 6: Initialize stack */
     g_esp = XBOX_STACK_TOP;

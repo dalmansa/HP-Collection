@@ -18,9 +18,9 @@
 #include "recomp/gen/recomp_types.h"
 
 extern int app_DebugMenu(void); /* hppoa.toml debug_menu (scda/app/app.cpp) */
-extern void sub_00020310_gen(void);
 
 /* FSCommand "DebugMenu": APT set-variable("DebugMenu", "false" or "true") */
+#if 0  /* GoF: PoA 00020310 has no counterpart found in GoF yet */
 void sub_00020310(void)
 {
     if (!app_DebugMenu()) {
@@ -40,3 +40,4 @@ void sub_00020310(void)
     esp = esp + 8;
     esp += 4;
 }
+#endif

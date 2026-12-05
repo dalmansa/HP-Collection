@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 # The hand-written code is in the canonical XBE's addresses (port/region/). For another supported XBE, retarget.py
 # writes copies in its addresses to port/src/recomp/region/ and they are used below and by CMake; for the
 # canonical one it removes that folder; for an unknown one it stops and lists the supported SHA-1s.
-python3 tools/region/retarget.py --port port --xbe game/default.xbe --out port/src/recomp/region
+# GoF bring-up: no region retargeting (one XBE)
 src() { if [ -f "port/src/recomp/region/$1" ]; then echo "port/src/recomp/region/$1"; else echo "port/$1"; fi; }
 # Keep generated analysis in this checkout, including when game/ is a read-only disc junction.
 mkdir -p tools/disasm/output
@@ -32,6 +32,7 @@ python3 -m tools.recomp game/default.xbe --all --split 1000 --gen-dir port/src/r
     --exclude-manual "$(src src/hle_skip.c)" \
     --exclude-manual "$(src src/hle_debug.c)" \
     --exclude-manual "$(src src/hle_pause.c)" \
+    --exclude-manual "$(src src/hle_frontend.c)" \
     --exclude-manual "$(src src/scda/xdk/hle_d3d8.cpp)"
 # hooks inside generated functions (debug traces) that an override file can't express
 python3 "$(src tools/patch_gen.py)" port/src/recomp/gen
