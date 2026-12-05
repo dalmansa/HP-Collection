@@ -1,0 +1,68 @@
+# Region retargeting (tools/region/README.md). The hand-written sources are written in the canonical XBE's guest
+# addresses. For another supported XBE, regen.sh (tools/region/retarget.py) writes retargeted copies to
+# src/recomp/region/ with a stamp, region.cmake there, naming the profile and the copied sources. When that stamp
+# exists, every target here compiles the copies instead of the originals; otherwise nothing changes.
+# Include this at the end of CMakeLists.txt, after the last target.
+# src/region_check.c logs once, as Harry first stands in a level, whether the state the overrides read is sane.
+target_sources(${PROJECT_NAME} PRIVATE src/region_check.c)
+set(REGION_OUT "${CMAKE_CURRENT_SOURCE_DIR}/src/recomp/region")
+# main.c's edition check: every supported XBE's SHA-1 by profile name (REGION_KNOWN "name=sha1,..."), and the one
+# this build is for (REGION_SHA1: the stamp's, else the canonical profile's)
+file(GLOB _region_profiles "${CMAKE_CURRENT_LIST_DIR}/*.json")
+set(_region_known "")
+foreach(_p IN LISTS _region_profiles)
+    file(READ "${_p}" _json)
+    string(JSON _sha ERROR_VARIABLE _err GET "${_json}" sha1)
+    if(_err)
+        continue()  # retarget.json
+    endif()
+    string(JSON _name GET "${_json}" name)
+    string(JSON _canon ERROR_VARIABLE _err GET "${_json}" canonical)
+    if(NOT _err AND _canon)
+        set(_region_build_sha1 "${_sha}")
+    endif()
+    list(APPEND _region_known "${_name}=${_sha}")
+endforeach()
+list(JOIN _region_known "," _region_known)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_region_profiles})
+# globbed so that regen.sh adding or removing the stamp re-runs the configure
+file(GLOB REGION_STAMP CONFIGURE_DEPENDS "${REGION_OUT}/region.cmake")
+if(REGION_STAMP)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${REGION_STAMP}")
+    include("${REGION_STAMP}")  # REGION_PROFILE, REGION_SHA1, REGION_FILES (paths relative to this folder)
+    list(LENGTH REGION_FILES _region_n)
+    message(STATUS "Region: ${REGION_PROFILE} (XBE sha1 ${REGION_SHA1}), ${_region_n} sources from src/recomp/region")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE "REGION_PROFILE=\"${REGION_PROFILE}\"")
+    set(_region_build_sha1 "${REGION_SHA1}")  # this build's XBE
+    target_compile_definitions(${PROJECT_NAME} PRIVATE REGION_RETARGETED=1)
+    get_property(_region_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_t IN LISTS _region_targets)
+        get_target_property(_srcs ${_t} SOURCES)
+        if(NOT _srcs)
+            continue()
+        endif()
+        set(_new "")
+        foreach(_s IN LISTS _srcs)
+            cmake_path(ABSOLUTE_PATH _s BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE _abs)
+            file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_abs}")
+            if(_rel IN_LIST REGION_FILES)
+                set(_copy "${REGION_OUT}/${_rel}")
+                # the original's compile settings, plus its folder for includes relative to it
+                foreach(_p COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES)
+                    get_source_file_property(_v "${_s}" ${_p})
+                    if(_v)
+                        set_property(SOURCE "${_copy}" PROPERTY ${_p} "${_v}")
+                    endif()
+                endforeach()
+                cmake_path(GET _abs PARENT_PATH _dir)
+                set_property(SOURCE "${_copy}" APPEND PROPERTY INCLUDE_DIRECTORIES "${_dir}")
+                list(APPEND _new "${_copy}")
+            else()
+                list(APPEND _new "${_s}")
+            endif()
+        endforeach()
+        set_property(TARGET ${_t} PROPERTY SOURCES "${_new}")
+    endforeach()
+endif()
+target_compile_definitions(${PROJECT_NAME} PRIVATE "REGION_SHA1=\"${_region_build_sha1}\""
+    "REGION_KNOWN=\"${_region_known}\"")

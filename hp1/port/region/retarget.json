@@ -1,0 +1,24 @@
+{
+ "_doc": "tools/region/retarget.py: the hand-written files that hold guest addresses, and the number-like values in the image's range that are plain numbers (kept) or addresses (mapped)",
+ "scan": ["src/**/*.c", "src/**/*.cpp", "src/**/*.h", "icall_seeds.json", "tools/patch_gen.py"],
+ "skip": ["src/recomp/gen/*", "src/recomp/region/*"],
+ "include_dirs": ["src", "src/recomp", "src/scda"],
+ "numbers": [
+  {"values": ["0x00011000"], "files": ["src/main.c"], "why": "the canonical XBE's .text address in upstream's edition check, compared as a number (compiled out of retargeted builds)"},
+  {"values": ["0x00011000"], "files": ["src/hle_ap.c"],
+   "why": "lower bound of the guest memory a pointer may be in (0x11000..0x4000000), not a code address"},
+  {"values": ["0x00011000"], "files": ["src/hle_debug.c"],
+   "why": "lower bound of the guest memory a pointer may be in (0x11000..0x4000000), not a code address"},
+  {"values": ["0x20000", "0x30000", "0x40000", "0x50000", "0x70000"],
+   "files": ["src/scda/gpu/render_thread.cpp", "src/scda/gpu/texture.cpp", "src/scda/xdk/hle_d3d8.cpp"],
+   "why": "D3D resource Common type bits (0x70000 mask; 0x40000 texture, 0x50000 surface)"},
+  {"values": ["0x80000"], "files": ["src/scda/xdk/hle_d3d8.cpp"],
+   "why": "D3D resource Common internal reference count increment"}
+ ],
+ "addresses": [
+  {"values": ["0x00191D00", "0x00192C00", "0x00193400", "0x00193500", "0x00195300", "0x00195500", "0x00195F00"],
+   "files": ["src/difftest_hle.h"], "why": "the D3D functions difftest runs as HLE (a table of entry points)"},
+  {"values": ["0x32E800"], "files": ["src/hle_frontend.c"],
+   "why": "the pause menu's first sound handle (pause_resume stops it as the resume row does), a data address"}
+ ]
+}
