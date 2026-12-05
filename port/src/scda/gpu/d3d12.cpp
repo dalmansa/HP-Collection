@@ -2540,7 +2540,15 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
     if (!t.depth && NoAlpha(d.format)) info.flags |= kTexOpaque;
     // the console reads the pixels it is about to overwrite: give the draw a copy
     if (feedback) return EnsureFeedbackCopy(t);
-    if (t.depth) info.shadow = ShadowDepthKind(d.format);
+    // xboxrecomp: a colour format over the depth buffer's memory reads its bytes, not a depth comparison. Quidditch
+    // World Cup's depth of field binds the depth surface as A8R8G8B8 and turns its high byte into the blurred copy's
+    // alpha; read from guest memory (never written) every pixel came out blurred
+    if (t.depth && !Format(d.format).depth) {
+        info.flags |= kTexDepthBytes;
+        if (NoAlpha(d.format)) info.flags |= kTexOpaque;
+    } else if (t.depth) {
+        info.shadow = ShadowDepthKind(d.format);
+    }
     Readable r = ReadableResource(t);
     if (r.res) Transition(r.res, *r.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     return r.res;
@@ -2747,6 +2755,8 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
 
     // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
     auto tit = targets_.find(TargetKey(d.data, fi.depth));
+    // xboxrecomp: a 32 bit colour view of the depth buffer (kTexDepthBytes)
+    if (tit == targets_.end() && !fi.depth && !fi.compressed && fi.bits == 32) tit = targets_.find(TargetKey(d.data, true));
     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
         return BindTargetTexture(s, stage, d, tit->second, stages);
     }

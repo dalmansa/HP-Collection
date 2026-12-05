@@ -826,6 +826,8 @@ std::string PixelHlsl(const PixelKey& k) {
         for (int i = 0; i < 4; i++) {
             body += TexFetch(k, i);
             if ((k.tex[i].flags & (kTexHdr | kTexWide)) == kTexHdr) body += F("t%d.rgb = saturate(t%d.rgb * hdr.y);\n", i, i);
+            if (k.tex[i].flags & kTexDepthBytes)
+                body += F("{ uint z = (uint)round(saturate(t%d.r) * 16777215.0); t%d = float4((z >> 8) & 255, z & 255, 0, z >> 16) / 255.0; }\n", i, i);
             if (k.tex[i].flags & kTexOpaque) body += F("t%d.a = 1;\n", i);
         }
         for (int i = 0; i < 4; i++) {
@@ -884,6 +886,8 @@ std::string PixelHlsl(const PixelKey& k) {
             if (t.kind == kTex2D && !t.shadow && (t.flags & (kTexBorderU | kTexBorderV)))
                 body += F("t%d = border2d(t%d, %s, %d, %d);\n", i, i, uv.c_str(), i,
                           ((t.flags & kTexBorderU) ? 1 : 0) | ((t.flags & kTexBorderV) ? 2 : 0));
+            if (t.flags & kTexDepthBytes)
+                body += F("{ uint z = (uint)round(saturate(t%d.r) * 16777215.0); t%d = float4((z >> 8) & 255, z & 255, 0, z >> 16) / 255.0; }\n", i, i);
             if (t.flags & kTexOpaque) body += F("t%d.a = 1;\n", i);
             if ((k.alphakill >> i) & 1) body += F("if (t%d.a == 0) discard;\n", i);
             const char* dst = f[8] == 5 ? "tmp" : "cur";

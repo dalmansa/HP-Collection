@@ -14,7 +14,7 @@ struct TexInfo {
     uint8_t kind = kTexNone;
     uint8_t rect = 0;    // linear texture, coordinates in texels
     uint8_t shadow = 0;  // depth texture: 1 D24, 2 D16
-    uint8_t flags = 0;   // kTexHdr, kTexNormCube, kTexWide, kTexBorderU/V, kTexOpaque
+    uint8_t flags = 0;   // kTexHdr, kTexNormCube, kTexWide, kTexBorderU/V, kTexOpaque, kTexDepthBytes
 };
 enum : uint8_t {
     kTexHdr = 1,       // a render target holding HDR colour divided by the headroom
@@ -26,6 +26,9 @@ enum : uint8_t {
     kTexBorderU = 8,
     kTexBorderV = 16,
     kTexOpaque = 32,   // xboxrecomp: a format without alpha read from a target: alpha 1, set in the shader
+    // xboxrecomp: the depth buffer read as a 32 bit colour texture (D24S8's bytes as A8R8G8B8: A the depth's high
+    // byte, R its middle, G its low, B the stencil); the view holds the depth, the shader splits it into bytes
+    kTexDepthBytes = 64,
 };
 
 struct PixelKey {
