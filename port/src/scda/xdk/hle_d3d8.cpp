@@ -24,8 +24,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <tuple>
 #include <unordered_map>
 
 #include "app/app.h"
@@ -325,6 +327,7 @@ extern void sub_0018AF10_gen(void);
 extern void sub_0018AF70_gen(void);
 extern void sub_0018B030_gen(void);
 extern void sub_0018B280_gen(void);
+extern void sub_00188FF0_gen(void);
 extern void sub_001891F0_gen(void);
 extern void sub_00188EA0_gen(void);
 extern void sub_00188FC0_gen(void);
@@ -1130,6 +1133,37 @@ HLE(00189710, 2) {
     Release(old);
     g_state.textures[stage] = tex;
     W32(kDirtyFlags, R32(kDirtyFlags) | 0x4800);
+    return 0;
+}
+
+// D3DDevice_SwitchTexture(method, data, format), __fastcall (method in ecx, data in edx, format on the stack).
+// QWC 00188FF0 (XbSymbolDatabase D3DDevice_SwitchTexture): the XDK's fast path for changing a stage's texture
+// without SetTexture, pushing TEXTURE_OFFSET/TEXTURE_FORMAT of that stage straight into the push buffer. Its body
+// pushed into a buffer nobody reads (hppoa_run.log: "MakeSpace from 0018901C"), so the stage kept its old texture
+// and the menu's font glyphs drew pieces of the logo. The stage now gets a resource header with that data and
+// format, one per distinct pair so headers already queued for drawing stay valid; the device's own slot (and its
+// reference) stays what SetTexture put there, as the XDK leaves it.
+HLE(00188FF0, 1) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    uint32_t offset = g_ecx & 0x1FFC, data = g_edx, format = A(0);
+    if (offset < 0x1B00 || offset >= 0x1C00) {
+        LOG_FIRST(4, "d3d: SwitchTexture with method %08X", g_ecx);
+        return 0;
+    }
+    uint32_t stage = (offset - 0x1B00) >> 6;
+    uint32_t cur = g_state.textures[stage];
+    uint32_t size = cur && R32(cur + 12) == format ? R32(cur + 16) : 0;
+    static std::map<std::tuple<uint32_t, uint32_t, uint32_t>, uint32_t> headers;
+    uint32_t& hdr = headers[{data, format, size}];
+    if (!hdr) {
+        hdr = mem::AllocSystem(20, 16);
+        W32(hdr + 0, 0x00040001u);  // D3DCOMMON_TYPE_TEXTURE, one reference
+        W32(hdr + 4, data);
+        W32(hdr + 8, 0);
+        W32(hdr + 12, format);
+        W32(hdr + 16, size);
+    }
+    g_state.textures[stage] = hdr;
     return 0;
 }
 
