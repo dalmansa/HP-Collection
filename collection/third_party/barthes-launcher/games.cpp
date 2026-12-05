@@ -1,6 +1,6 @@
 // games.cpp - the game table, barthes.ini, folder state, starting a game and the long jobs (games.h)
 // HP Collection: from the Barthes Launcher (MIT, LICENSE beside this file), changed for the collection: a fourth
-// game (Goblet of Fire), collection.ini, a SHA-1 check for the discs without a file list, the running game's
+// game (Goblet of Fire), no release per game (the collection's own release carries all four), collection.ini, a SHA-1 check for the discs without a file list, the running game's
 // handle, messages in Spanish.
 #include "games.h"
 
@@ -23,13 +23,13 @@ namespace {
 // the upstream launcher's removal check for).
 const GameInfo kGames[] = {
     {"hp1", "Philosopher's Stone", "Harry Potter and the Philosopher's Stone", "Sorcerer's Stone", "2003",
-     "Barthes-Recompiled/HP1-Recompiled", L"hpps.exe", L"HPPS_LAUNCHER", L"hpps.toml", L"Local\\hpps_game_running",
+     "", L"hpps.exe", L"HPPS_LAUNCHER", L"hpps.toml", L"Local\\hpps_game_running",
      "Playable from start to finish", true, true, "PAL", 0.0f},
     {"hp2", "Chamber of Secrets", "Harry Potter and the Chamber of Secrets", nullptr, "2002",
-     "Barthes-Recompiled/HP2-Recompiled", L"hpcos.exe", L"HPCOS_LAUNCHER", L"hpcos.toml", L"Local\\hpcos_game_running",
+     "", L"hpcos.exe", L"HPCOS_LAUNCHER", L"hpcos.toml", L"Local\\hpcos_game_running",
      "Playable from start to finish", true, false, "USA", 0.38f},
     {"hp3", "Prisoner of Azkaban", "Harry Potter and the Prisoner of Azkaban", nullptr, "2004",
-     "Barthes-Recompiled/HP3-Recompiled", L"hppoa.exe", L"HPPOA_LAUNCHER", L"hppoa.toml", L"Local\\hppoa_game_running",
+     "", L"hppoa.exe", L"HPPOA_LAUNCHER", L"hppoa.toml", L"Local\\hppoa_game_running",
      "Beta: playable from the Hogwarts Express on", true, false, "USA", 0.62f},
     // no release yet: its folder is set in collection.ini (folder=), or a release_project= gives one
     {"gof", "Goblet of Fire", "Harry Potter and the Goblet of Fire", nullptr, "2005",

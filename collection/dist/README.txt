@@ -11,20 +11,19 @@ Primera vez
 -----------
 1. Descomprime el zip en una carpeta propia, por ejemplo C:\Juegos\HP Colección.
 2. Abre collection.exe.
-3. Te pedirá la carpeta donde guardas las imágenes de tus discos (.iso). La colección reconoce cada juego,
-   extrae el disco en games\<juego>\game y descarga su versión desde GitHub.
+3. Te pedirá la carpeta donde guardas las imágenes de tus discos (.iso). La colección reconoce cada juego y
+   extrae su disco en games\<juego>\game. Esta versión es para discos PAL (Europa).
 4. Elige un juego y pulsa A.
 
 Mandos
 ------
-A (o Start)     Jugar / Instalar / Añadir disco, según lo que le falte al juego
+A (o Start)     Jugar, o añadir su disco si le falta
 X               Elegir el disco de ese juego (.iso, .xiso o el default.xbe de un disco ya extraído)
-Y               Instalar la versión nueva cuando hay una
 Back            Buscar discos en una carpeta
 B               Cancelar lo que está en marcha / Salir
 Back + Start    Mantener 1,5 segundos durante la partida: volver a la colección
 
-Con teclado: flechas, Intro, Esc, X, Y y Tab.
+Con teclado: flechas, Intro, Esc, X y Tab.
 
 Carpetas
 --------
@@ -43,12 +42,11 @@ ejemplo con el Barthes Launcher), pon su carpeta en collection.ini:
 
 Actualizaciones
 ---------------
-Cada juego se actualiza desde las releases de su repositorio en GitHub (release_project= en su sección cambia de
-dónde). La colección se actualiza a sí misma desde [collection] release_project=, cuando lo hay. Nunca se tocan
-tus discos, partidas ni ajustes.
+Hay una sola versión para todo. Al abrirse, la colección mira en GitHub si hay una nueva; si la hay, te lo pregunta
+y se actualiza entera, los cuatro juegos incluidos. Nunca se tocan tus discos, partidas ni ajustes.
 
-Un juego solo se abre dentro de la ventana de la colección si su versión incluye la "ventana hija"
-(RECOMP_EMBED_HWND). Las que no la tienen se abren en su propia ventana, y al cerrarlas vuelves igualmente al menú.
+Un juego de otra carpeta (folder=) solo se abre dentro de la ventana de la colección si su versión incluye la
+"ventana hija" (RECOMP_EMBED_HWND); si no, se abre en su propia ventana y al cerrarla vuelves igualmente al menú.
 
 Requisitos: Windows 10 (1809) o posterior, 64 bits, y una tarjeta gráfica con DirectX 12 para los juegos.
 

@@ -36,7 +36,19 @@ namespace {
 
 constexpr float kW = 1920.0f, kH = 1080.0f;  // design size, scaled to the window
 constexpr float kPi = 3.14159265f;
-constexpr const char* kVersion = "0.2.0";  // the collection's own version, against its releases
+// one version for the collection and the four games in it: its release zip holds collection.exe and
+// games\<id>\<exe> for each, built for one disc edition
+#ifndef COLLECTION_VERSION
+#define COLLECTION_VERSION "0.0.0"  // a build of its own: release.sh gives the real one
+#endif
+#ifndef COLLECTION_EDITION
+#define COLLECTION_EDITION "PAL"
+#endif
+#ifndef COLLECTION_PROJECT
+#define COLLECTION_PROJECT "dalmansa/HP-Collection"
+#endif
+constexpr const char* kVersion = COLLECTION_VERSION;
+constexpr const char* kEdition = COLLECTION_EDITION;
 
 struct Game {
     std::wstring numeral, title, subtitle;
@@ -80,9 +92,14 @@ std::vector<Game> LoadGames() {
 }
 
 // a game that Play can start: its build, its disc, and the disc is its own
+bool OtherEdition(int i) {
+    const char* ed = games_DiscEdition(i);
+    return ed && strcmp(ed, kEdition) != 0;
+}
+
 bool Ready(int i) {
     const GameState& s = games_State(i);
-    return s.installed && s.has_disc && !s.wrong_game;
+    return s.installed && s.has_disc && !s.wrong_game && !OtherEdition(i);
 }
 
 bool Busy(int i) { return games_Job().running && games_Job().game == i; }
@@ -363,18 +380,12 @@ std::wstring RowLine(const State& st, int i, bool* warn) {
     }
     if (st.queued[i]) return L"En cola…";
     *warn = true;
-    if (!s.installed) {
-        if (s.has_release) return L"Sin instalar · A descarga la versión " + Widen(s.release.version);
-        if (!s.release_checked) return L"Sin instalar · buscando la última versión…";
-        if (!s.release_error.empty()) return L"Sin instalar · no se pudo consultar GitHub";
-        return L"Sin instalar · aún no hay una versión publicada";
-    }
     if (s.wrong_game) return L"Su carpeta tiene el disco de otro juego · X para cambiarlo";
     if (!s.has_disc) return L"Falta tu disco · A para elegir su imagen .iso";
-    if (games_BuildMismatch(i))
-        return L"Esta versión es para el disco " + Widen(s.build_edition) + L" · Y instala la de tu disco";
+    if (OtherEdition(i))
+        return L"Tu disco es de la edición " + Widen(games_DiscEdition(i)) + L"; esta colección es para la " + Widen(kEdition);
+    if (!s.installed) return L"Falta el programa del juego · vuelve a descargar la colección";
     *warn = false;
-    if (games_UpdateAvailable(i)) return st.games[i].subtitle + L" · versión " + Widen(s.release.version) + L" disponible (Y)";
     return st.games[i].subtitle;
 }
 
@@ -574,12 +585,9 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
         std::vector<Hint> hints;
         const wchar_t* a = Busy(i) || st.queued[i] ? nullptr
                          : Ready(i) ? L"Jugar"
-                         : !s.installed ? (s.has_release ? L"Instalar" : nullptr)
                          : !s.has_disc ? L"Añadir disco" : nullptr;
         if (a) hints.push_back({0x3fa234, L"A", a});
         if (!Busy(i)) hints.push_back({0x2f62c8, L"X", L"Disco"});
-        if (!Busy(i) && s.installed && s.has_release && (games_UpdateAvailable(i) || games_BuildMismatch(i)))
-            hints.push_back({0xd8b020, L"Y", L"Actualizar"});
         hints.push_back({0, L"Back", L"Buscar discos"});
         hints.push_back({0xc8302a, L"B", games_Job().running ? L"Cancelar" : L"Salir"});
         auto key_w = [](const Hint& h) { return h.color ? 50.0f : 30.0f + 13.0f * float(wcslen(h.key)); };
@@ -823,7 +831,6 @@ void ScanFolder() {
         count++;
         names += (names.empty() ? L"" : L", ") + g_st.games[i].numeral;
         if (!s.has_disc || s.wrong_game) Enqueue(JOB_UNPACK, i, found[i]);
-        if (!s.installed) Enqueue(JOB_INSTALL, i);
     }
     if (!count) {
         Play(g_snd_back);
@@ -846,23 +853,11 @@ void Choose() {
         g_mode = Mode::FadeOut;
         return;
     }
-    if (!s.installed) {
-        if (!s.has_release) { Play(g_snd_back); return; }
-        if (games_Job().running) Enqueue(JOB_INSTALL, i), Say(L"Se instalará cuando termine lo que está en marcha.");
-        else games_StartInstall(i), Say(L"");
-        Play(g_snd_select);
+    if (s.has_disc && !s.wrong_game) {  // the disc is there, something else is missing: the row says what
+        Play(g_snd_back);
         return;
     }
     AddDisc(i);
-}
-
-void Update() {
-    const int i = g_st.sel;
-    const GameState& s = games_State(i);
-    if (Busy(i) || !s.installed || !s.has_release || !(games_UpdateAvailable(i) || games_BuildMismatch(i))) return;
-    Play(g_snd_select);
-    if (games_Job().running) Enqueue(JOB_INSTALL, i);
-    else games_StartInstall(i), Say(L"");
 }
 
 void Launch() {
@@ -904,7 +899,7 @@ Release g_self_release;
 volatile LONG g_self_state = 0;  // 1: updating, 2: failed
 std::string g_self_error;
 
-std::string SelfProject() { return Narrow(IniRead(L"collection", L"release_project", L"")); }
+std::string SelfProject() { return Narrow(IniRead(L"collection", L"release_project", Widen(COLLECTION_PROJECT).c_str())); }
 
 int CompareVersion(const std::string& a, const std::string& b) {
     const char *p = a.c_str(), *q = b.c_str();
@@ -921,6 +916,9 @@ DWORD WINAPI SelfCheckThread(void*) {
     std::string project = SelfProject(), error;
     Release r;
     if (!project.empty() && net_LatestRelease(project, r, error) && CompareVersion(r.version, kVersion) > 0) {
+        for (const ReleaseZip& z : r.zips)  // one zip per disc edition: "...-windows-PAL-1.0.0.zip"
+            if (z.name.find(std::string("-") + kEdition) != std::string::npos)
+                r.zip_name = z.name, r.zip_url = z.url, r.sha256_url = z.sha256_url;
         g_self_release = r;
         InterlockedExchange(&g_self_ready, 1);
     }
@@ -942,8 +940,10 @@ bool RunTar(const std::wstring& zip, const std::wstring& dir) {
     return code == 0;
 }
 
-// copies src's files over dst; the running exe is moved aside first (Windows lets a running exe be renamed)
-bool PlaceTree(const std::wstring& src, const std::wstring& dst, bool top) {
+// copies src's files over dst; the running exe is moved aside first (Windows lets a running exe be renamed). In
+// games\<id>\ the player's disc (game\) and saves (saves\) are never touched; a release carries neither.
+bool PlaceTree(const std::wstring& src, const std::wstring& dst, int depth) {
+    const bool top = depth == 0;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((src + L"\\*").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return true;
@@ -951,11 +951,12 @@ bool PlaceTree(const std::wstring& src, const std::wstring& dst, bool top) {
     do {
         std::wstring n = fd.cFileName;
         if (n == L"." || n == L"..") continue;
-        if (top && (!_wcsicmp(n.c_str(), L"games") || !_wcsicmp(n.c_str(), L"collection.ini"))) continue;
+        if (top && !_wcsicmp(n.c_str(), L"collection.ini")) continue;
+        if (depth == 2 && (!_wcsicmp(n.c_str(), L"game") || !_wcsicmp(n.c_str(), L"saves"))) continue;
         std::wstring s = src + L"\\" + n, d = dst + L"\\" + n;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             CreateDirectoryW(d.c_str(), nullptr);
-            ok = PlaceTree(s, d, false);
+            ok = PlaceTree(s, d, depth + 1);
             continue;
         }
         if (top && !_wcsicmp(n.c_str(), L"collection.exe")) {
@@ -1002,7 +1003,8 @@ DWORD WINAPI SelfUpdateThread(void*) {
         }
         if (dirs == 1 && !files) root = staging + L"\\" + only;
     }
-    if (ok && !(ok = PlaceTree(root, dir.substr(0, dir.size() - 1), true))) error = "No se pudieron colocar los archivos nuevos.";
+    if (ok && games_Running()) ok = false, error = "Cierra el juego antes de actualizar.";
+    if (ok && !(ok = PlaceTree(root, dir.substr(0, dir.size() - 1), 0))) error = "No se pudieron colocar los archivos nuevos.";
     g_self_error = error;
     InterlockedExchange(&g_self_state, ok ? 3 : 2);
     return 0;
@@ -1019,7 +1021,7 @@ void Restart() {
 // ---------------------------------------------------------------------------------------------------------------
 // input: pad and keyboard both come here
 
-enum class Btn { Up, Down, A, B, X, Y, Back };
+enum class Btn { Up, Down, A, B, X, Back };
 
 void Act(Btn b) {
     if (g_mode != Mode::Menu) return;
@@ -1044,7 +1046,6 @@ void Act(Btn b) {
     case Btn::A: Choose(); break;
     case Btn::B: Back(); break;
     case Btn::X: if (!Busy(g_st.sel)) AddDisc(g_st.sel); break;
-    case Btn::Y: Update(); break;
     case Btn::Back: ScanFolder(); break;
     }
 }
@@ -1060,7 +1061,6 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (w == VK_RETURN || w == VK_SPACE) Act(Btn::A);
         else if (w == VK_ESCAPE) Act(Btn::B);
         else if (w == 'X') Act(Btn::X);
-        else if (w == 'Y') Act(Btn::Y);
         else if (w == VK_TAB) Act(Btn::Back);
         return 0;
     case WM_ERASEBKGND:
@@ -1119,7 +1119,6 @@ void PollPad(Pad& p, double now) {
         if (pressed & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START)) Act(Btn::A);
         else if (pressed & XINPUT_GAMEPAD_B) Act(Btn::B);
         else if (pressed & XINPUT_GAMEPAD_X) Act(Btn::X);
-        else if (pressed & XINPUT_GAMEPAD_Y) Act(Btn::Y);
         else if (pressed & XINPUT_GAMEPAD_BACK) Act(Btn::Back);
     } else {
         p.dir = 0;
