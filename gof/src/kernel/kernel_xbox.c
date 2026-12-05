@@ -51,6 +51,38 @@ static ULONG title_game_region(void)
 }
 
 
+/* The console's language (XC_LANGUAGE, XDK numbers: 1 English, 2 Japanese, 3 German, 4 French, 5 Spanish,
+ * 6 Italian, 7 Korean, 8 Chinese, 9 Portuguese): RECOMP_LANGUAGE (the port's settings set it), else Windows'
+ * own, as a console set up in that language would answer. It was English always, and a disc without English
+ * (Goblet of Fire's French, German, Italian and Spanish PAL release) played in the first language of its list. */
+static ULONG console_language(void)
+{
+    const char *env = getenv("RECOMP_LANGUAGE");
+    ULONG lang = 0;
+    static int logged;
+
+    if (env && *env)
+        lang = (ULONG)strtoul(env, NULL, 0);
+    if (lang < 1 || lang > 9) {
+        switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+        case LANG_JAPANESE:   lang = 2; break;
+        case LANG_GERMAN:     lang = 3; break;
+        case LANG_FRENCH:     lang = 4; break;
+        case LANG_SPANISH:    lang = 5; break;
+        case LANG_ITALIAN:    lang = 6; break;
+        case LANG_KOREAN:     lang = 7; break;
+        case LANG_CHINESE:    lang = 8; break;
+        case LANG_PORTUGUESE: lang = 9; break;
+        default:              lang = 1; break;
+        }
+    }
+    if (!logged++)
+        fprintf(stderr, "  [KERNEL] language %u (%s)\n", (unsigned)lang,
+                env && *env ? "RECOMP_LANGUAGE" : "Windows");
+    return lang;
+}
+
+
 /* ============================================================================
  * Exported Data Objects
  *
@@ -210,9 +242,8 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
 
     switch (ValueIndex) {
     case XC_LANGUAGE:
-        /* English = 1 */
         if (ValueLength >= sizeof(ULONG)) {
-            *(PULONG)Value = 1;
+            *(PULONG)Value = console_language();
             if (Type) *Type = 4; /* REG_DWORD */
             if (ResultLength) *ResultLength = sizeof(ULONG);
         }

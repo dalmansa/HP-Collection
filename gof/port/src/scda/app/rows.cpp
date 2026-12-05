@@ -20,10 +20,10 @@ namespace {
 // a row's setting
 enum Id {
     kDisplayMode, kResolution, kAspect, kFps, kVsync, kInternal, kRenderScale, kMaxHeight, kMsaa, kSmaa, kAniso,
-    kBrightness, kContrast, kFpsCounter, kSpeakers, kKbm, kMouseSensitivity,
+    kBrightness, kContrast, kFpsCounter, kSpeakers, kLanguage, kKbm, kMouseSensitivity,
     kMouseInvertY, kMoveMode, kPaceSneak, kPaceWalk, kController, kBackgroundPad, kDeadzoneLeft, kSensitivityLeft,
     kDeadzoneRight, kCameraSpeed, kInvertX, kInvertY, kSneakPad, kVibration, kVibrationStrength, kCutsceneSkip, kIntroSkip,
-    kCutsceneBars, kSettingsItem, kColorBlind, kColorBlindStrength, kDebugLogs, kDebugMenu, kIds
+    kCutsceneBars, kSettingsItem, kQuitItem, kColorBlind, kColorBlindStrength, kDebugLogs, kDebugMenu, kIds
 };
 
 // how a row's value reads and steps: an on / off flag, a list of choices, or a range; the display mode, aspect ratio
@@ -49,6 +49,9 @@ const char* const kInternalNames[] = {"Follow window", "480 (Xbox, 1x)", "720 (1
                                       "1080 (2.25x)",  "1440 (3x)",      "1920 (4x)",  "2160 (4.5x, 4K)"};
 constexpr uint32_t kSpeakers_[] = {2, 6};
 const char* const kSpeakerNames[] = {"Stereo", "5.1 surround"};
+// the console's language (XDK numbers), 0 Windows'
+constexpr uint32_t kLanguage_[] = {0, 1, 3, 4, 5, 6};
+const char* const kLanguageNames[] = {"Automatic (Windows)", "English", "German", "French", "Spanish", "Italian"};
 constexpr uint32_t kColorBlind_[] = {kCbOff, kCbProtanopia, kCbDeuteranopia, kCbTritanopia};
 const char* const kColorBlindNames[] = {"Off", "Protanopia (red-weak)", "Deuteranopia (green-weak)",
                                         "Tritanopia (blue-weak)"};
@@ -87,6 +90,7 @@ const Def kDefs[kIds] = {
     /* kContrast */ Range(&S::contrast, 0, 100, 5),
     /* kFpsCounter */ Flag(&S::fps_counter),
     /* kSpeakers */ List(&S::speakers, kSpeakers_, kSpeakerNames),
+    /* kLanguage */ List(&S::language, kLanguage_, kLanguageNames),
     /* kKbm */ Flag(&S::kbm),
     /* kMouseSensitivity */ Range(&S::mouse_sensitivity, 1, 100, 5),
     /* kMouseInvertY */ Flag(&S::mouse_invert_y),
@@ -108,6 +112,7 @@ const Def kDefs[kIds] = {
     /* kIntroSkip */ Flag(&S::intro_skip),
     /* kCutsceneBars */ Flag(&S::cutscene_bars),
     /* kSettingsItem */ Flag(&S::settings_item),
+    /* kQuitItem */ Flag(&S::quit_item),
     /* kColorBlind */ List(&S::colorblind, kColorBlind_, kColorBlindNames),
     /* kColorBlindStrength */ Range(&S::colorblind_strength, 0, 100, 10, "%"),
     /* kDebugLogs */ Flag(&S::debug_logs),
@@ -168,12 +173,15 @@ const Row kControlsRows[] = {
     {Kind::Keys, -1, "Key bindings"},
 };
 const Row kGameplayRows[] = {
+    Head("Language"),
+    Val(kLanguage, "Language", true),
     Head("Cutscenes"),
     Val(kCutsceneSkip, "Cutscene fast-forward", true),
     Val(kIntroSkip, "Skip start-up logos", true),
     Val(kCutsceneBars, "Cutscene bars (16:9)", true),
     Head("Menus"),
     Val(kSettingsItem, "PC Settings in Options"),
+    Val(kQuitItem, "Quit to desktop in menus"),
 };
 const Row kAccessibilityRows[] = {
     Head("Colour blindness"),
@@ -397,6 +405,9 @@ const char* Note(const Row& row) {
         case kFps:
             return s.fps_limit > 30 ? "Above 30 fps the game clock follows real time. With vsync on, the monitor's rate caps it."
                                     : "Uses the game's own frame timing, capped at its console rate (30 fps on NTSC).";
+        case kLanguage:
+            return "Takes effect the next time the game starts. The game plays in this language when its disc\n"
+                   "has it (each disc has its own few); Automatic follows Windows' language.";
         case kSpeakers:
             return "Takes effect the next time the game starts. 5.1 needs Windows' speaker setup set to 5.1\n"
                    "(or a 5.1 HDMI receiver).";
@@ -409,6 +420,7 @@ const char* Note(const Row& row) {
         case kMoveMode: return "Mouse wheel in game:  down  Sneak  <  Walk  <  Run  up";
         case kCutsceneSkip: case kIntroSkip: return "Not working in this game yet";
         case kSettingsItem: return "A row in the title menu's and the pause menu's Options that opens these settings; from the menu's next load.";
+        case kQuitItem: return "Quit on the title menu and Quit To Desktop on the pause menu; from the menu's next load.";
         case kDebugMenu:
             return "The developers' chapter and room select, which the front end asks for on its title screen.";
         case kColorBlind: return "Shifts the colours a colour-blind player confuses toward ones they can tell apart.";
