@@ -67,9 +67,9 @@ static DWORD pad_read(DWORD port, XBOX_INPUT_STATE *s)
     return rc;
 }
 
-#define XPP_GAMEPAD_TYPE 0x002B3194u  /* g_DeviceType_Gamepad: Current, Change, Previous connected */
-#define XPP_TYPES_BEGIN  0x002B30E4u  /* g_DeviceTypeInfoTableBegin .. End: the linked device types */
-#define XPP_TYPES_END    0x002B30ECu
+#define XPP_GAMEPAD_TYPE 0x001A4C94u  /* g_DeviceType_Gamepad: Current, Change, Previous connected */
+#define XPP_TYPES_BEGIN  0x001A4C64u  /* g_DeviceTypeInfoTableBegin .. End: the linked device types */
+#define XPP_TYPES_END    0x001A4C6Cu
 #define HANDLE_BASE      0x5ADE0010u  /* opaque handles, never dereferenced by the title */
 #define MAX_HANDLES      32
 
@@ -141,12 +141,12 @@ static int handle_port(uint32_t h)
 }
 
 /* XInitDevices(dwPreallocTypeCount, PreallocTypes) */
-extern void sub_002B33CC_gen(void);
-void sub_002B33CC(void)
+extern void sub_001A5153_gen(void);
+void sub_001A5153(void)
 {
     static int poller;
     if (!hle_on()) {
-        sub_002B33CC_gen();
+        sub_001A5153_gen();
         return;
     }
     InitializeCriticalSection(&g_pad_lock);
@@ -172,8 +172,8 @@ void sub_002B33CC(void)
 }
 
 /* XInputOpen(DeviceType, dwPort, dwSlot, pPollingParameters) -> HANDLE */
-extern void sub_002BAC47_gen(void);
-void sub_002BAC47(void)
+extern void sub_001A5BF2_gen(void);
+void sub_001A5BF2(void)
 {
     uint32_t type = ARG(0), port = ARG(1), slot = ARG(2);
     if (hle_on()) {
@@ -190,7 +190,7 @@ void sub_002BAC47(void)
         }
         g_esp += 4 + 16;
     } else {
-        sub_002BAC47_gen();
+        sub_001A5BF2_gen();
     }
     if (trace_on())
         fprintf(stderr, "[PADTRACE] XInputOpen(type %08X, port %u, slot %u) = %08X\n",
@@ -198,13 +198,13 @@ void sub_002BAC47(void)
 }
 
 /* XInputClose(hDevice) */
-extern void sub_002BAC9D_gen(void);
+extern void sub_001A5C48_gen(void);
 // xdk_port: anchored match (not a unique body): suspect this binding first (docs/bringup.md)
-void sub_002BAC9D(void)
+void sub_001A5C48(void)
 {
     int p;
     if (!hle_on()) {
-        sub_002BAC9D_gen();
+        sub_001A5C48_gen();
         return;
     }
     p = handle_index(ARG(0));
@@ -329,8 +329,8 @@ static void get_state_direct(void)
 /* XInputGetState(hDevice, pState) -> DWORD. XINPUT_STATE: dwPacketNumber,
  * then XINPUT_GAMEPAD { wButtons, bAnalogButtons[8], sThumb* }. Logs every
  * change of result, buttons or the A/B/X/Y pressure, and a heartbeat. */
-extern void sub_002BACA9_gen(void);
-void sub_002BACA9(void)
+extern void sub_001A5C54_gen(void);
+void sub_001A5C54(void)
 {
     static uint32_t last_rc = 0xFFFFFFFF, last_btn = 0xFFFFFFFF, last_abxy = 0xFFFFFFFF, calls;
     static DWORD t0;
@@ -338,7 +338,7 @@ void sub_002BACA9(void)
     if (hle_on())
         get_state_direct();
     else
-        sub_002BACA9_gen();
+        sub_001A5C54_gen();
     if (!trace_on())
         return;
     calls++;
@@ -373,22 +373,22 @@ void sub_002BACA9(void)
 }
 
 /* XGetDeviceChanges(DeviceType, pdwInsertions, pdwRemovals) -> BOOL */
-extern void sub_002B40BF_gen(void);
-void sub_002B40BF(void)
+extern void sub_001A5D43_gen(void);
+void sub_001A5D43(void)
 {
     uint32_t type = ARG(0), ins = ARG(1), rem = ARG(2);
-    sub_002B40BF_gen();
+    sub_001A5D43_gen();
     if (trace_on() && g_eax)
         fprintf(stderr, "[PADTRACE] XGetDeviceChanges(type %08X): insertions %08X removals %08X\n",
                 type, ins ? MEM32(ins) : 0, rem ? MEM32(rem) : 0);
 }
 
 /* XGetDevices(DeviceType) -> bitmask of connected ports */
-extern void sub_002B409D_gen(void);
-void sub_002B409D(void)
+extern void sub_001A5D21_gen(void);
+void sub_001A5D21(void)
 {
     uint32_t type = ARG(0);
-    sub_002B409D_gen();
+    sub_001A5D21_gen();
     InterlockedExchange(&g_title_got_devices, 1);
     if (trace_on())
         fprintf(stderr, "[PADTRACE] XGetDevices(type %08X) = %08X\n", type, g_eax);
@@ -436,7 +436,7 @@ static DWORD host_rumble(DWORD port, XBOX_VIBRATION v)
     return xbox_InputSetState(port, &v);
 }
 
-void sub_002BAD1C(void)
+void sub_001A5CC7(void)
 {
     uint32_t fb = ARG(1);
     uint32_t caller = MEM32(g_esp);

@@ -60,8 +60,6 @@ extern int app_QuitItem(void);               /* hppoa.toml quit_item (scda/app/a
 extern void __stdcall xbox_HalReturnToFirmware(unsigned long routine);
 extern void app_OpenSettingsPage(int where); /* scda/app/menu.cpp: 2 opens it until it is closed */
 extern uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment); /* src/kernel/xbox_memory_layout.c */
-extern void sub_0006E970_gen(void);
-extern void sub_000973A0_gen(void);
 
 static const char kMarker[] = "xbrPCSettings"; /* SendEvent's third argument from the new row */
 static const char kRowText[] = "PC Settings";
@@ -537,6 +535,9 @@ static void title_quit(uint32_t apt, uint32_t cst)
     }
 }
 
+#if 0  /* GoF only: its APT menu hooks (title and pause menus); Quidditch's menus are not hooked yet */
+extern void sub_0006E970_gen(void);
+extern void sub_000973A0_gen(void);
 /* sub_0006E970(owner, apt, const, entry): queues an APT movie's load, on the first stream of its .big and on a cached
  * one alike (sub_00066CB0) */
 void sub_0006E970(void)
@@ -584,3 +585,4 @@ void sub_000973A0(void)
     }
     sub_000973A0_gen();
 }
+#endif

@@ -59,38 +59,41 @@ namespace {
 
 // ── This XBE's D3D globals ──────────────────────────────────────────────────
 
-constexpr uint32_t kDevice = 0x002A6CD0;       // the static CDevice: Direct3D_CreateDevice stores it to g_pDevice
-constexpr uint32_t kDeviceBytes = 0x928 * 4;   // Direct3D_CreateDevice clears this many dwords when Init fails
-constexpr uint32_t kDevicePtr = 0x002A6CC8;    // D3D__pDevice
-constexpr uint32_t kDirtyFlags = 0x002A6828;   // D3D__DirtyFlags
-constexpr uint32_t kTextureState = 0x002A6830; // D3D__TextureState [4][32]
-constexpr uint32_t kRenderState = 0x002A6A30;  // D3D__RenderState [166]
-constexpr uint32_t kStreams = 0x002A9188;      // g_Stream [16] stride, offset, buffer
-constexpr uint32_t kSimpleEncode = 0x002BB0F8; // D3DSIMPLERENDERSTATEENCODE, SetRenderStateNotInline
+constexpr uint32_t kDevice = 0x00197CF0;       // the static CDevice: Direct3D_CreateDevice stores it to g_pDevice
+constexpr uint32_t kDeviceBytes = 0x924 * 4;   // Direct3D_CreateDevice clears this many dwords when Init fails
+constexpr uint32_t kDevicePtr = 0x00197CE8;    // D3D__pDevice
+constexpr uint32_t kDirtyFlags = 0x00197848;   // D3D__DirtyFlags
+constexpr uint32_t kTextureState = 0x00197850; // D3D__TextureState [4][32]
+constexpr uint32_t kRenderState = 0x00197A50;  // D3D__RenderState [166]
+constexpr uint32_t kStreams = 0x00196938;      // g_Stream [16] stride, offset, buffer
+constexpr uint32_t kSimpleEncode = 0x001ACFD8; // D3DSIMPLERENDERSTATEENCODE, SetRenderStateNotInline
 
 // recompiled D3D helpers kept as guest code
-constexpr uint32_t kDestroyResource = 0x00299C10;  // D3D_DestroyResource
-constexpr uint32_t kInitDefaultState = 0x002A0430; // called by CDevice::Init after SetRenderTarget
-constexpr uint32_t kSetRenderTarget = 0x002984B0;  // D3DDevice_SetRenderTarget (HLE below), for Swap's BYPASSCOPY
-constexpr uint32_t kSetTexture = 0x00299140;       // D3DDevice_SetTexture (HLE below)
+constexpr uint32_t kDestroyResource = 0x0018BA10;  // D3D_DestroyResource
+constexpr uint32_t kInitDefaultState = 0x0018E450; // called by CDevice::Init after SetRenderTarget
+constexpr uint32_t kSetRenderTarget = 0x001891F0;  // D3DDevice_SetRenderTarget (HLE below), for Swap's BYPASSCOPY
+constexpr uint32_t kSetTexture = 0x00189710;       // D3DDevice_SetTexture (HLE below)
 
 // CDevice fields mirrored so the recompiled getters and resource code see what the XDK would (5659 layout)
+// QWC (D3D8 5659 QFE 0x4001): the CDevice is 0x10 bytes smaller than GoF's (0x924 dwords): fields shift by 4
+// from below 0x790 and by 0x10 from below 0xC60 on, voted over the matched D3D functions of both titles (the same
+// instruction in both copies; see docs/bringup.md).
 constexpr uint32_t kDevPush = 0x00, kDevThreshold = 0x04;
 constexpr uint32_t kDevFence = 0x2C;             // stored into a resource as it is released (SetTexture)
-constexpr uint32_t kDevPsTextureModes = 0x790;   // SetRenderState_PSTextureModes
-constexpr uint32_t kDevVertexShader = 0x794;     // m_VertexShader, by XbSymbolDatabase
-constexpr uint32_t kDevZScale = 0x948;           // the viewport helper 0x00295DD0
-constexpr uint32_t kDevSuperX = 0x95C, kDevSuperY = 0x960;
-constexpr uint32_t kDevTransforms = 0xC60;       // SetTransform: 10 matrices
-constexpr uint32_t kDevViewport = 0xEE0;         // SetViewport's copy, GetViewport reads it
-constexpr uint32_t kDevScreenOffset = 0xEF8;     // SetScreenSpaceOffset
-constexpr uint32_t kDevTextures = 0xF88;         // SetTexture
-constexpr uint32_t kDevPalettes = 0xF98;         // SetPalette
-constexpr uint32_t kDevRenderTarget = 0x1A04;    // GetRenderTarget2
-constexpr uint32_t kDevDepth = 0x1A08;           // GetDepthStencilSurface2
-constexpr uint32_t kDevFrameBuffers = 0x1A14;    // CDevice::Init: back buffer, front buffer, ..., +0xC auto depth
-constexpr uint32_t kDevVBlankCallback = 0x1DB8;  // m_VBlankCallback, by XbSymbolDatabase
-constexpr uint32_t kDevSwapCount = 0x2478;       // Swap's return
+constexpr uint32_t kDevPsTextureModes = 0x78C;   // SetRenderState_PSTextureModes
+constexpr uint32_t kDevVertexShader = 0x790;     // m_VertexShader, by XbSymbolDatabase
+constexpr uint32_t kDevZScale = 0x944;           // the viewport helper 0x00295DD0
+constexpr uint32_t kDevSuperX = 0x958, kDevSuperY = 0x95C;
+constexpr uint32_t kDevTransforms = 0xC50;       // SetTransform: 10 matrices
+constexpr uint32_t kDevViewport = 0xED0;         // SetViewport's copy, GetViewport reads it
+constexpr uint32_t kDevScreenOffset = 0xEE8;     // SetScreenSpaceOffset
+constexpr uint32_t kDevTextures = 0xF78;         // SetTexture
+constexpr uint32_t kDevPalettes = 0xF88;         // SetPalette
+constexpr uint32_t kDevRenderTarget = 0x19F4;    // GetRenderTarget2
+constexpr uint32_t kDevDepth = 0x19F8;           // GetDepthStencilSurface2
+constexpr uint32_t kDevFrameBuffers = 0x1A04;    // CDevice::Init: back buffer, front buffer, ..., +0xC auto depth
+constexpr uint32_t kDevVBlankCallback = 0x1DA8;  // m_VBlankCallback, by XbSymbolDatabase
+constexpr uint32_t kDevSwapCount = 0x2468;       // Swap's return
 constexpr uint32_t kDevFlags = 0x8;              // state flags; 0x4000 copy swaps (CDevice::Init 0x0026B380)
 
 gpu::State g_state;
@@ -273,92 +276,86 @@ bool On() {
 
 // the generated XDK bodies this file wraps (tools/recomp/manual_scan.py reads this list)
 extern "C" {
-extern void sub_0029A130_gen(void);
-extern void sub_0029BA00_gen(void);
-extern void sub_00296EF0_gen(void);
-extern void sub_00296F90_gen(void);
-extern void sub_0029ABF0_gen(void);
-extern void sub_00297170_gen(void);
-extern void sub_00297FA0_gen(void);
-extern void sub_00298210_gen(void);
-extern void sub_00298400_gen(void);
-extern void sub_0029B8A0_gen(void);
-extern void sub_0029B900_gen(void);
-extern void sub_0029B950_gen(void);
-extern void sub_0029B760_gen(void);
-extern void sub_0029AC30_gen(void);
-extern void sub_00297DF0_gen(void);
-extern void sub_002963B0_gen(void);
-extern void sub_00297250_gen(void);
-extern void sub_00298780_gen(void);
-extern void sub_00298D20_gen(void);
-extern void sub_00298FE0_gen(void);
-extern void sub_002992F0_gen(void);
-extern void sub_00295C10_gen(void);
-extern void sub_00295C40_gen(void);
-extern void sub_00295F10_gen(void);
-extern void sub_00295F50_gen(void);
-extern void sub_00295F90_gen(void);
-extern void sub_00295FE0_gen(void);
-extern void sub_00296050_gen(void);
-extern void sub_00296090_gen(void);
-extern void sub_002960D0_gen(void);
-extern void sub_00296130_gen(void);
-extern void sub_002961A0_gen(void);
-extern void sub_00296220_gen(void);
-extern void sub_002962A0_gen(void);
-extern void sub_00296300_gen(void);
-extern void sub_00296350_gen(void);
-extern void sub_00296480_gen(void);
-extern void sub_00296590_gen(void);
-extern void sub_00296600_gen(void);
-extern void sub_00296640_gen(void);
-extern void sub_00296680_gen(void);
-extern void sub_00296E60_gen(void);
-extern void sub_00297000_gen(void);
-extern void sub_00297030_gen(void);
-extern void sub_002970A0_gen(void);
-extern void sub_00297110_gen(void);
-extern void sub_00297130_gen(void);
-extern void sub_00297150_gen(void);
-extern void sub_002971A0_gen(void);
-extern void sub_002971D0_gen(void);
-extern void sub_0029BB20_gen(void);
-extern void sub_0029BBB0_gen(void);
-extern void sub_0029BC10_gen(void);
-extern void sub_0029BCD0_gen(void);
-extern void sub_0029BF40_gen(void);
-extern void sub_002984B0_gen(void);
-extern void sub_00298030_gen(void);
-extern void sub_00298150_gen(void);
-extern void sub_00298230_gen(void);
-extern void sub_00298260_gen(void);
-extern void sub_002982B0_gen(void);
-extern void sub_00298730_gen(void);
-extern void sub_00298AD0_gen(void);
-extern void sub_00298AF0_gen(void);
-extern void sub_00299140_gen(void);
-extern void sub_00299380_gen(void);
-extern void sub_002993B0_gen(void);
-extern void sub_00299490_gen(void);
-extern void sub_00299790_gen(void);
-extern void sub_0029B020_gen(void);
-extern void sub_00299E80_gen(void);
-extern void sub_0029A660_gen(void);
-extern void sub_0029A780_gen(void);
-extern void sub_0029A840_gen(void);
-extern void sub_0029A9B0_gen(void);
-extern void sub_0029AAF0_gen(void);
-extern void sub_0029AB00_gen(void);
-extern void sub_0029AB50_gen(void);
-extern void sub_0029AB70_gen(void);
-extern void sub_0029C370_gen(void);
-extern void sub_0029C4E0_gen(void);
-extern void sub_0029C580_gen(void);
-extern void sub_0029C7E0_gen(void);
-extern void sub_0029C820_gen(void);
-extern void sub_0029C860_gen(void);
-extern void sub_002A1980_gen(void);
+extern void sub_0018CBF0_gen(void);
+extern void sub_0018AD60_gen(void);
+extern void sub_00188AB0_gen(void);
+extern void sub_00188B40_gen(void);
+extern void sub_0018CAC0_gen(void);
+extern void sub_00188D20_gen(void);
+extern void sub_00189080_gen(void);
+extern void sub_0018AC50_gen(void);
+extern void sub_0018ACB0_gen(void);
+extern void sub_0018AB10_gen(void);
+extern void sub_0018BD50_gen(void);
+extern void sub_0018D700_gen(void);
+extern void sub_00187F70_gen(void);
+extern void sub_00188E00_gen(void);
+extern void sub_001898C0_gen(void);
+extern void sub_001877D0_gen(void);
+extern void sub_00187800_gen(void);
+extern void sub_00187AD0_gen(void);
+extern void sub_00187B10_gen(void);
+extern void sub_00187B50_gen(void);
+extern void sub_00187BA0_gen(void);
+extern void sub_00187C10_gen(void);
+extern void sub_00187C50_gen(void);
+extern void sub_00187C90_gen(void);
+extern void sub_00187CF0_gen(void);
+extern void sub_00187D60_gen(void);
+extern void sub_00187DE0_gen(void);
+extern void sub_00187E60_gen(void);
+extern void sub_00187EC0_gen(void);
+extern void sub_00187F10_gen(void);
+extern void sub_00188040_gen(void);
+extern void sub_00188150_gen(void);
+extern void sub_001881C0_gen(void);
+extern void sub_00188200_gen(void);
+extern void sub_00188240_gen(void);
+extern void sub_00188A20_gen(void);
+extern void sub_00188BB0_gen(void);
+extern void sub_00188BE0_gen(void);
+extern void sub_00188C50_gen(void);
+extern void sub_00188CC0_gen(void);
+extern void sub_00188CE0_gen(void);
+extern void sub_00188D00_gen(void);
+extern void sub_00188D50_gen(void);
+extern void sub_00188D80_gen(void);
+extern void sub_0018AE80_gen(void);
+extern void sub_0018AF10_gen(void);
+extern void sub_0018AF70_gen(void);
+extern void sub_0018B030_gen(void);
+extern void sub_0018B280_gen(void);
+extern void sub_001891F0_gen(void);
+extern void sub_00188EA0_gen(void);
+extern void sub_00188FC0_gen(void);
+extern void sub_001890A0_gen(void);
+extern void sub_001890D0_gen(void);
+extern void sub_00189120_gen(void);
+extern void sub_00189470_gen(void);
+extern void sub_001894C0_gen(void);
+extern void sub_001894E0_gen(void);
+extern void sub_00189710_gen(void);
+extern void sub_00189950_gen(void);
+extern void sub_00189980_gen(void);
+extern void sub_00189A60_gen(void);
+extern void sub_00189D60_gen(void);
+extern void sub_0018B440_gen(void);
+extern void sub_0018BBF0_gen(void);
+extern void sub_0018C540_gen(void);
+extern void sub_0018C660_gen(void);
+extern void sub_0018C710_gen(void);
+extern void sub_0018C880_gen(void);
+extern void sub_0018C9C0_gen(void);
+extern void sub_0018C9D0_gen(void);
+extern void sub_0018CA20_gen(void);
+extern void sub_0018CA40_gen(void);
+extern void sub_0018A090_gen(void);
+extern void sub_0018A200_gen(void);
+extern void sub_0018A2A0_gen(void);
+extern void sub_0018A500_gen(void);
+extern void sub_0018A540_gen(void);
+extern void sub_0018A580_gen(void);
+extern void sub_0018F770_gen(void);
 }
 
 using namespace d3d;
@@ -394,7 +391,7 @@ using namespace d3d;
 // device
 
 // Direct3D_CreateDevice(adapter, type, window, flags, params, device**)
-HLE(0029A130, 6) {
+HLE(0018CBF0, 6) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t pp = A(4);
     uint32_t w = R32(pp), h = R32(pp + 4), fmt = R32(pp + 8), count = std::max<uint32_t>(R32(pp + 12), 1);
@@ -471,6 +468,7 @@ HLE(0029A130, 6) {
 // heap), so XFree on them corrupted the title's heap: its next decommit zeroed a loader thread's stack (GoF, which
 // resets the device once after its first frames). Same size and formats keep the buffers; anything else makes new
 // ones. The present interval and swap effect follow the new parameters, then the XDK's tail as CreateDevice does.
+#if 0  /* QWC: D3DDevice_Reset is not linked (GoF 00298400; no body or signature match) */
 HLE(00298400, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t pp = A(0);
@@ -512,11 +510,12 @@ HLE(00298400, 1) {
     CallGuest(kSetRenderTarget, {g_buffers[1], g_depth});
     return 0;
 }
+#endif
 
 // synchronisation, the renderer never runs behind
 
 // D3D_BlockOnResource(resource)
-HLE(0029AB70, 1) {
+HLE(0018CA40, 1) {
     uint32_t res = A(0);
     if (res && g_backend) {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -534,8 +533,8 @@ HLE(0029AB70, 1) {
 
 // Lock2DSurface(resource, face, level, locked, rect, flags): D3DLOCK_NOOVERWRITE skips the block above, yet a
 // title may read what the GPU drew
-extern "C" void sub_002A1980_gen(void);
-extern "C" void sub_002A1980(void) {
+extern "C" void sub_0018F770_gen(void);
+extern "C" void sub_0018F770(void) {
     if (On()) {
         uint32_t res = A(0);
         if ((A(5) & 0x20) && res && g_backend) {
@@ -543,14 +542,14 @@ extern "C" void sub_002A1980(void) {
             g_backend->SyncLate(mem::VirtualFromPhysical(R32(res + 4)));
         }
     }
-    sub_002A1980_gen();
+    sub_0018F770_gen();
 }
 
 // D3D_BlockOnNonSurfaceResource(resource), 5659: what D3DVertexBuffer_Lock2 (and the other non-surface locks) wait
 // in unless D3DLOCK_NOOVERWRITE. The XDK waits through D3D_BlockOnTime, which the HLE answers at once, so the title
 // rewrote its ring vertex buffer of CPU-skinned characters while the render thread still read it: bodies drawn with
 // another character's vertices (missing, flickering, eyes floating alone). Wait for the render thread instead.
-HLE(0029ABF0, 1) {
+HLE(0018CAC0, 1) {
     uint32_t res = A(0);
     if (res && g_backend) {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -561,7 +560,7 @@ HLE(0029ABF0, 1) {
 
 // D3DResource_BlockUntilNotBusy(resource)
 // xdk_port: whole-library run match (not a unique body): suspect this binding first (docs/bringup.md)
-HLE(00299E80, 1) {
+HLE(0018BBF0, 1) {
     if (A(0) && g_backend) {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         g_backend->WaitResource(A(0));
@@ -569,42 +568,42 @@ HLE(00299E80, 1) {
     gpu::MarkDirty(A(0));
     return 0;
 }
-HLE(00299380, 0) { return 0; }  // D3DDevice_IsBusy
-HLE(0029A840, 2) { return 0; }  // D3D_BlockOnTime(time, ...)
+HLE(00189950, 0) { return 0; }  // D3DDevice_IsBusy
+HLE(0018C710, 2) { return 0; }  // D3D_BlockOnTime(time, ...)
 // D3D_SetFence(flags)
-HLE(0029A780, 1) {
+HLE(0018C660, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     return g_backend ? g_backend->Fence() : 0;
 }
 // D3D_KickOffAndWaitForIdle
-HLE(0029AB50, 0) {
+HLE(0018CA20, 0) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (g_backend) g_backend->Flush();
     return 0;
 }
-HLE(0029A660, 0) { return 0; }  // CDevice_KickOff (__thiscall, no stack arguments)
+HLE(0018C540, 0) { return 0; }  // CDevice_KickOff (__thiscall, no stack arguments)
 
 // D3DDevice_MakeSpace
-HLE(0029AAF0, 0) {
+HLE(0018C9C0, 0) {
     LOG_FIRST(16, "d3d: MakeSpace from %08X, some caller still pushes hardware commands", R32(g_esp));
     SetDev(kDevPush, g_scratch_push);
     return g_scratch_push;
 }
 // D3D_MakeRequestedSpace(minimum, requested)
-HLE(0029A9B0, 2) {
+HLE(0018C880, 2) {
     LOG_FIRST(16, "d3d: MakeRequestedSpace from %08X", R32(g_esp));
     SetDev(kDevPush, g_scratch_push);
     return g_scratch_push;
 }
 // D3DDevice_BeginStateBig(count): room for a long run of pushes
-HLE(0029AB00, 1) {
+HLE(0018C9D0, 1) {
     LOG_FIRST(16, "d3d: BeginStateBig from %08X", R32(g_esp));
     SetDev(kDevPush, g_scratch_push);
     return g_scratch_push;
 }
 
 // D3DDevice_BlockUntilVerticalBlank
-HLE(00298230, 0) {
+HLE(001890A0, 0) {
     // xboxrecomp: unlocked and caps above 60 (Pace) do not wait for the 59.94 Hz grid, nor a cutscene fast-forwarding
     if (app::Get().fps_limit > 60 || hppoa_FastForward() > 1) return 0;
     WaitVblank(xbox_Nv2aVblankCount(), 1);  // the next vblank
@@ -637,6 +636,7 @@ HLE(00267460, 1) {
 #endif
 
 // D3DDevice_SetGammaRamp(flags, ramp): 3 x 256 bytes, red, green, blue (SCDA)
+#if 0  /* QWC: D3DDevice_SetGammaRamp is not linked (GoF 00297FA0; no body or signature match) */
 HLE(00297FA0, 2) {
     uint8_t ramp[768];
     std::memcpy(ramp, HostPtr(A(1)), 768);
@@ -644,6 +644,7 @@ HLE(00297FA0, 2) {
     if (g_backend) g_backend->SetGamma(ramp);
     return 0;
 }
+#endif
 
 // D3DDevice_SetVerticalBlankCallback(callback). The XDK calls it from its vblank interrupt's DPC with a
 // D3DVBLANKDATA { VBlank, Swap, Flags }; the HLE device has no interrupt, so the runtime's vblank tick does, on its
@@ -665,10 +666,10 @@ void VblankHook() {
 }
 }  // namespace
 // PoA: SetVerticalBlankCallback is not linked (nothing in PoA's D3D reads or writes device +0x1DB8); the CDevice
-// layout here matches 5659's (BlockUntilVerticalBlank 0x00298230 waits on the same +0x1DBC event), so the constant
-// stands for titles that do call it. GoF links it (0x00298210: mov eax,[esp+4]; mov ecx,[pDevice]; mov [ecx+0x1DB8],
+// layout here matches 5659's (BlockUntilVerticalBlank 0x001890A0 waits on the same +0x1DBC event), so the constant
+// stands for titles that do call it. GoF links it (0x00189080: mov eax,[esp+4]; mov ecx,[pDevice]; mov [ecx+0x1DB8],
 // eax; ret 4) and registers 0x000A2E80, which counts vblanks at 0x0037DB0C; its boot waits for that count to move.
-HLE(00298210, 1) {
+HLE(00189080, 1) {
     if (!g_vblank_data) {
         g_vblank_data = mem::AllocSystem(16, 16);
         std::memset(HostPtr(g_vblank_data), 0, 16);
@@ -678,9 +679,9 @@ HLE(00298210, 1) {
     TRACE("SetVerticalBlankCallback %08X", A(0));
     return 0;
 }
-HLE(00298260, 1) { return 0; }  // D3DDevice_SetFlickerFilter
-HLE(002982B0, 1) { return 0; }  // D3DDevice_SetSoftDisplayFilter
-HLE(002993B0, 2) { return 0; }  // D3D_SetTileNoWait: the console's memory controller's business
+HLE(001890D0, 1) { return 0; }  // D3DDevice_SetFlickerFilter
+HLE(00189120, 1) { return 0; }  // D3DDevice_SetSoftDisplayFilter
+HLE(00189980, 2) { return 0; }  // D3D_SetTileNoWait: the console's memory controller's business
 
 // D3DDevice_GetDisplayMode(mode): Width, Height, RefreshRate, Flags, Format of the device's buffers
 #if 0  /* GoF: PoA 00267650 has no counterpart found in GoF yet */
@@ -700,7 +701,7 @@ HLE(00267650, 1) {
 // targets and presentation
 
 // D3DDevice_SetRenderTarget(target, depth)
-HLE(002984B0, 2) {
+HLE(001891F0, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t rt = A(0) ? A(0) : Dev(kDevRenderTarget), zs = A(1);
     AddRef(rt);
@@ -723,7 +724,7 @@ HLE(002984B0, 2) {
 }
 
 // D3DDevice_GetBackBuffer2(index): -1 the front buffer
-HLE(00298730, 1) {
+HLE(00189470, 1) {
     int32_t i = int32_t(A(0));
     uint32_t s = i < 0 ? g_buffers[0] : g_buffers[std::min<uint32_t>(uint32_t(i) + 1, g_buffer_count - 1)];
     W32(s, R32(s) + 1);
@@ -738,7 +739,7 @@ HLE(00192BC0, 0) {
 }
 #endif
 // D3DDevice_GetDepthStencilSurface2
-HLE(00298AD0, 0) {
+HLE(001894C0, 0) {
     uint32_t s = Dev(kDevDepth);
     if (s) W32(s, R32(s) + 1);
     return s;
@@ -798,8 +799,8 @@ void RestoreTargets() {
 }
 }  // namespace
 
-// GoF: Swap at 0x00297DF0, PoA 0x0026A610's first 40 bytes with addresses masked (its tail differs)
-HLE(00297DF0, 1) {
+// GoF: Swap at 0x0018D700, PoA 0x0026A610's first 40 bytes with addresses masked (its tail differs)
+HLE(0018D700, 1) {
     uint32_t flags = A(0) ? A(0) : 5;
     bool show_front = false;
     if (g_copy_swap) {
@@ -898,8 +899,8 @@ HLE(00297DF0, 1) {
 
 // D3DDevice_Clear(count, rects, flags, color, z, stencil)
 // xdk_port: XbSymbolDatabase signature match (5849; hp1's body differs, docs/bringup.md); ret 0x18
-// GoF: Clear at 0x0029AC30, PoA 0x00269050's first 24 bytes with addresses masked (its tail differs)
-HLE(0029AC30, 6) {
+// GoF: Clear at 0x0018BD50, PoA 0x00269050's first 24 bytes with addresses masked (its tail differs)
+HLE(0018BD50, 6) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     const uint8_t* rects = A(0) && A(1) ? static_cast<const uint8_t*>(HostPtr(A(1))) : nullptr;
     if (g_backend) g_backend->Clear(g_state, A(0), rects, A(2), A(3), ArgF(A(4)), A(5));
@@ -907,14 +908,16 @@ HLE(0029AC30, 6) {
 }
 
 // D3DDevice_CopyRects(source, rects, count, destination, points) (SCDA)
+#if 0  /* QWC: D3DDevice_CopyRects is not linked (GoF 00298780; no body or signature match) */
 HLE(00298780, 5) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (g_backend) g_backend->Copy(SurfaceOf(A(0)), SurfaceOf(A(3)), A(2), A(1), A(4));
     return 0;
 }
+#endif
 
 // D3DDevice_SetViewport(viewport)
-HLE(00298AF0, 1) {
+HLE(001894E0, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t v = A(0);
     g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
@@ -926,7 +929,7 @@ HLE(00298AF0, 1) {
 }
 
 // D3DDevice_SetScissors(count, exclusive, rects)
-HLE(00299490, 3) {
+HLE(00189A60, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_state.scissor_count = std::min<uint32_t>(A(0), 8);
     for (uint32_t i = 0; i < g_state.scissor_count * 4; i++) g_state.scissors[i] = R32(A(2) + i * 4);
@@ -934,7 +937,7 @@ HLE(00299490, 3) {
 }
 
 // D3DDevice_SetScreenSpaceOffset(x, y)
-HLE(00299790, 2) {
+HLE(00189D60, 2) {
     g_state.ss_offset_x = ArgF(A(0));
     g_state.ss_offset_y = ArgF(A(1));
     W32(kDevice + kDevScreenOffset, A(0));
@@ -946,14 +949,14 @@ HLE(00299790, 2) {
 // render states
 
 // D3DDevice_SetRenderState_Simple(method, value), __fastcall
-HLE(00295C10, 0) {
+HLE(001877D0, 0) {
     uint32_t method = g_ecx & 0x1FFC, value = g_edx;
     g_state.simple[method >> 2] = value;
     return 0;
 }
 
 // D3DDevice_SetRenderStateNotInline(state, value)
-HLE(00295C40, 2) {
+HLE(00187800, 2) {
     uint32_t rs = A(0), v = A(1);
     if (rs < gpu::kRsDeferredFirst) {
         uint32_t method = R32(kSimpleEncode + rs * 4) & 0x1FFC;
@@ -971,7 +974,7 @@ HLE(00295C40, 2) {
 // states, which are what the renderer keys depth bias on (decals such as windows z-fight without it). As 5028 does:
 // f = -(float)(DWORD)value; PolygonOffsetZSlopeScale (0x4D) = f / 4, PolygonOffsetZOffset (0x4E) = f, and the
 // point/wireframe/solid offset enables (0x4F-0x51) = value != 0.
-HLE(00296220, 1) {
+HLE(00187DE0, 1) {
     uint32_t v = A(0);
     float f = -float(v);  // the XDK reads the DWORD unsigned
     float slope = f * 0.25f;
@@ -996,64 +999,64 @@ HLE(00296220, 1) {
 // D3DDevice_SetRenderState_<name>(value), at this XBE's addresses
 // GoF: same body at 0x00295BE0, but the title never calls it (not a function start here): COMPLEX_STATE(00295BE0, gpu::kRsPsTextureModes)
 // GoF: same body at 0x00296430, but the title never calls it (not a function start here): COMPLEX_STATE(00296430, gpu::kRsVertexBlend)
-COMPLEX_STATE(00295F90, gpu::kRsFogColor)
-COMPLEX_STATE(00296300, gpu::kRsFillMode)
-COMPLEX_STATE(00296350, gpu::kRsBackFillMode)
-COMPLEX_STATE(002963B0, gpu::kRsTwoSidedLighting)
-COMPLEX_STATE(00296090, gpu::kRsNormalizeNormals)
-COMPLEX_STATE(00296E60, gpu::kRsZEnable)
+COMPLEX_STATE(00187B50, gpu::kRsFogColor)
+COMPLEX_STATE(00187EC0, gpu::kRsFillMode)
+COMPLEX_STATE(00187F10, gpu::kRsBackFillMode)
+COMPLEX_STATE(00187F70, gpu::kRsTwoSidedLighting)
+COMPLEX_STATE(00187C50, gpu::kRsNormalizeNormals)
+COMPLEX_STATE(00188A20, gpu::kRsZEnable)
 // by their bodies (docs/bringup.md): store D3D__RenderState[144] / [145] (0x275F90 / 0x275F94) and push NV097 0x32C
 // (stencil test enable) / 0x370 (stencil op fail)
-COMPLEX_STATE(00296EF0, gpu::kRsStencilEnable)
-COMPLEX_STATE(00296F90, gpu::kRsStencilFail)
-COMPLEX_STATE(00296050, gpu::kRsFrontFace)
-COMPLEX_STATE(00295FE0, gpu::kRsCullMode)
-COMPLEX_STATE(002960D0, gpu::kRsTextureFactor)
-COMPLEX_STATE(002962A0, gpu::kRsLogicOp)
-COMPLEX_STATE(00295F10, gpu::kRsEdgeAntiAlias)
-COMPLEX_STATE(002971D0, gpu::kRsMultiSampleAntiAlias)
-COMPLEX_STATE(00297250, gpu::kRsMultiSampleMask)
-COMPLEX_STATE(002971A0, gpu::kRsMultiSampleRenderTargetMode)
-COMPLEX_STATE(00297170, gpu::kRsMultiSampleMode)
-COMPLEX_STATE(00295F50, gpu::kRsShadowFunc)
-COMPLEX_STATE(00296130, gpu::kRsLineWidth)
+COMPLEX_STATE(00188AB0, gpu::kRsStencilEnable)
+COMPLEX_STATE(00188B40, gpu::kRsStencilFail)
+COMPLEX_STATE(00187C10, gpu::kRsFrontFace)
+COMPLEX_STATE(00187BA0, gpu::kRsCullMode)
+COMPLEX_STATE(00187C90, gpu::kRsTextureFactor)
+COMPLEX_STATE(00187E60, gpu::kRsLogicOp)
+COMPLEX_STATE(00187AD0, gpu::kRsEdgeAntiAlias)
+COMPLEX_STATE(00188D80, gpu::kRsMultiSampleAntiAlias)
+COMPLEX_STATE(00188E00, gpu::kRsMultiSampleMask)
+COMPLEX_STATE(00188D50, gpu::kRsMultiSampleRenderTargetMode)
+COMPLEX_STATE(00188D20, gpu::kRsMultiSampleMode)
+COMPLEX_STATE(00187B10, gpu::kRsShadowFunc)
+COMPLEX_STATE(00187CF0, gpu::kRsLineWidth)
 // GoF: same body at 0x002972A0, but the title never calls it (not a function start here): COMPLEX_STATE(002972A0, gpu::kRsSampleAlpha)
-COMPLEX_STATE(002961A0, gpu::kRsDxt1NoiseEnable)
-COMPLEX_STATE(00297000, gpu::kRsYuvEnable)
+COMPLEX_STATE(00187D60, gpu::kRsDxt1NoiseEnable)
+COMPLEX_STATE(00188BB0, gpu::kRsYuvEnable)
 // xdk_port: anchored match (not a unique body): suspect this binding first (docs/bringup.md)
-COMPLEX_STATE(00297030, gpu::kRsOcclusionCullEnable)
+COMPLEX_STATE(00188BE0, gpu::kRsOcclusionCullEnable)
 // xdk_port: anchored match (not a unique body): suspect this binding first (docs/bringup.md)
-COMPLEX_STATE(002970A0, gpu::kRsStencilCullEnable)
+COMPLEX_STATE(00188C50, gpu::kRsStencilCullEnable)
 // xdk_port: anchored match (not a unique body): suspect this binding first (docs/bringup.md)
-COMPLEX_STATE(00297110, gpu::kRsRopZCmpAlwaysRead)
+COMPLEX_STATE(00188CC0, gpu::kRsRopZCmpAlwaysRead)
 // xdk_port: anchored match (not a unique body): suspect this binding first (docs/bringup.md)
-COMPLEX_STATE(00297130, gpu::kRsRopZRead)
+COMPLEX_STATE(00188CE0, gpu::kRsRopZRead)
 // xdk_port: anchored match (not a unique body): suspect this binding first (docs/bringup.md)
-COMPLEX_STATE(00297150, gpu::kRsDoNotCullUncompressed)
+COMPLEX_STATE(00188D00, gpu::kRsDoNotCullUncompressed)
 
 // D3DDevice_SetTextureState_TexCoordIndex(stage, value)
-HLE(00296480, 2) {
+HLE(00188040, 2) {
     g_state.tss[A(0) & 3][gpu::kTssTexCoordIndex] = A(1);
     W32(kTextureState + ((A(0) & 3) * 32 + gpu::kTssTexCoordIndex) * 4, A(1));
     return 0;
 }
 // D3DDevice_SetTextureState_BumpEnv(stage, type, value)
-HLE(00296590, 3) {
+HLE(00188150, 3) {
     if (A(1) >= gpu::kTssBumpEnvMat00 && A(1) <= gpu::kTssBumpEnvLOffset) g_state.tss[A(0) & 3][A(1)] = A(2);
     return 0;
 }
 // D3DDevice_SetTextureState_BorderColor(stage, value)
-HLE(00296600, 2) {
+HLE(001881C0, 2) {
     g_state.tss[A(0) & 3][gpu::kTssBorderColor] = A(1);
     return 0;
 }
 // D3DDevice_SetTextureState_ColorKeyColor(stage, value)
-HLE(00296640, 2) {
+HLE(00188200, 2) {
     g_state.tss[A(0) & 3][gpu::kTssColorKeyColor] = A(1);
     return 0;
 }
 // D3DDevice_SetTextureStageStateNotInline(stage, type, value)
-HLE(00296680, 3) {
+HLE(00188240, 3) {
     uint32_t stage = A(0) & 3, type = A(1), v = A(2);
     if (type < gpu::kTssCount) {
         g_state.tss[stage][type] = v;
@@ -1065,7 +1068,7 @@ HLE(00296680, 3) {
 // D3DDevice_SetTransform(type, matrix): the XDK's types are view 0, projection 1, texture 2-5, world 6-9; the
 // renderer keeps Direct3D 8's numbers (view 2, projection 3, texture 16, world 256). The device copy is what
 // GetTransform reads.
-HLE(00298030, 2) {
+HLE(00188EA0, 2) {
     uint32_t t = A(0);
     if (t >= 10) return 0;
     std::memcpy(HostPtr(kDevice + kDevTransforms + t * 64), HostPtr(A(1)), 64);
@@ -1075,13 +1078,14 @@ HLE(00298030, 2) {
 }
 
 // D3DDevice_SetMaterial(material)
-HLE(00298150, 1) {
+HLE(00188FC0, 1) {
     std::memcpy(g_state.material.data(), HostPtr(A(0)), 17 * 4);
     return 0;
 }
 
 // the XDK keeps its own light lists, the renderer gets a copy (SCDA)
 // D3DDevice_SetLight(index, light)
+#if 0  /* QWC: D3DDevice_SetLight is not linked (GoF 00298D20; no body or signature match) */
 extern "C" void sub_00298D20_gen(void);
 extern "C" void sub_00298D20(void) {
     uint32_t i = A(0), l = A(1);
@@ -1091,7 +1095,9 @@ extern "C" void sub_00298D20(void) {
     }
     sub_00298D20_gen();
 }
+#endif
 // D3DDevice_LightEnable(index, enable)
+#if 0  /* QWC: D3DDevice_LightEnable is not linked (GoF 00298FE0; no body or signature match) */
 extern "C" void sub_00298FE0_gen(void);
 extern "C" void sub_00298FE0(void) {
     uint32_t i = A(0), on = A(1);
@@ -1101,11 +1107,12 @@ extern "C" void sub_00298FE0(void) {
     }
     sub_00298FE0_gen();
 }
+#endif
 
 // resources in use
 
 // D3DDevice_SetTexture(stage, texture)
-HLE(00299140, 2) {
+HLE(00189710, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t stage = A(0) & 3, tex = A(1);
     static int traced = 0;
@@ -1125,7 +1132,7 @@ HLE(00299140, 2) {
 }
 
 // D3DDevice_SetPalette(stage, palette): the device's slot at +0xF98, references as the XDK keeps them
-HLE(002992F0, 2) {
+HLE(001898C0, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t stage = A(0) & 3, pal = A(1);
     uint32_t old = Dev(kDevPalettes + stage * 4);
@@ -1138,7 +1145,7 @@ HLE(002992F0, 2) {
 }
 
 // D3DDevice_SetStreamSource(stream, buffer, stride)
-HLE(0029BB20, 3) {
+HLE(0018AE80, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t n = A(0) & 15, vb = A(1), stride = A(2);
     uint32_t old = R32(kStreams + n * 12 + 8);
@@ -1154,8 +1161,8 @@ HLE(0029BB20, 3) {
 
 // D3DDevice_CreateVertexShader(declaration, function, handle*, usage) (from hp2); ret 0x10. PoA's renderer init
 // (sub_00030850) assembles its skinning program with XGRPH and creates it here.
-// GoF: CreateVertexShader at 0x0029B760, the same body as PoA 0x00266A90 with addresses masked
-HLE(0029B760, 4) {
+// GoF: CreateVertexShader at 0x0018AB10, the same body as PoA 0x00266A90 with addresses masked
+HLE(0018AB10, 4) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t decl = A(0), func = A(1), out = A(2);
     auto vs = std::make_shared<gpu::VertexShader>();
@@ -1183,7 +1190,7 @@ HLE(0029B760, 4) {
 }
 
 // D3DDevice_SetVertexShader(handle)
-HLE(0029BF40, 1) {
+HLE(0018B280, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t h = A(0);
     g_state.vs_handle = h;
@@ -1225,7 +1232,7 @@ void VsConstants(uint32_t reg, uint32_t src, uint32_t count) {
 
 // D3DDevice_SetVertexShaderConstantNotInlineFast(register, data, dwords), __fastcall (ecx, edx); ret 4. In 5849 it
 // only pushes NV097 0x1EA4 (constant load: ecx, the hardware register) and the data; no memory mirror as in 5028.
-HLE(0029BA00, 1) {
+HLE(0018AD60, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     VsConstants(g_ecx, g_edx, A(0) / 4);
     return 0;
@@ -1254,30 +1261,32 @@ uint32_t VsTypeSize(uint32_t t) {  // as gpu/texture.cpp's TypeSize
 }  // namespace
 
 // GoF's inline constant setters, __fastcall (ecx the hardware register, edx the data), no stack arguments: each
-// pushes NV097 0x1EA4 and the data, the 1- and 4-register ones also copy it into the XDK's mirror at 0x002A5C10
+// pushes NV097 0x1EA4 and the data, the 1- and 4-register ones also copy it into the XDK's mirror at 0x00196C30
 // (16 bytes per hardware register, what GetVertexShaderConstant reads). PoA never calls them.
 namespace {
 void VsConstantsFast(uint32_t count, bool mirror) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     VsConstants(g_ecx, g_edx, count);
-    if (mirror && g_ecx + count <= 192) std::memmove(HostPtr(0x002A5C10u + g_ecx * 16), HostPtr(g_edx), count * 16);
+    if (mirror && g_ecx + count <= 192) std::memmove(HostPtr(0x00196C30u + g_ecx * 16), HostPtr(g_edx), count * 16);
 }
 }  // namespace
-HLE(0029B8A0, 0) {  // one register, mirrored
+HLE(0018AC50, 0) {  // one register, mirrored
     VsConstantsFast(1, true);
     return g_eax;
 }
+#if 0  /* QWC: SetVertexShaderConstant (one register) is not linked (GoF 0029B900; no body or signature match) */
 HLE(0029B900, 0) {  // one register
     VsConstantsFast(1, false);
     return g_eax;
 }
-HLE(0029B950, 0) {  // four registers, mirrored
+#endif
+HLE(0018ACB0, 0) {  // four registers, mirrored
     VsConstantsFast(4, true);
     return g_eax;
 }
 
 // D3DDevice_LoadVertexShader(handle, address)
-HLE(0029BBB0, 2) {
+HLE(0018AF10, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t h = A(0), at = A(1);
     auto it = g_vs.find(h);
@@ -1292,7 +1301,7 @@ HLE(0029BBB0, 2) {
 }
 // D3DDevice_SelectVertexShader(handle, address): the inputs of handle (one of ours, or a shader object in the
 // title's memory with its attribute format at +0x14), the program in vertex program memory from address on
-HLE(0029BC10, 2) {
+HLE(0018AF70, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t h = A(0), at = A(1);
     if (!(h & 1) || at >= kVsSlots) {
@@ -1341,7 +1350,7 @@ HLE(0029BC10, 2) {
     SetDev(kDevVertexShader, h);
     return 0;
 }
-HLE(0029BCD0, 1) { return 0; }  // D3DDevice_SetShaderConstantMode
+HLE(0018B030, 1) { return 0; }  // D3DDevice_SetShaderConstantMode
 
 // D3DDevice_CreatePixelShader(definition, handle*)
 #if 0  /* PoA: hp1 001952B0 not found in PoA by body match or XbSymbolDatabase 5849; no title push through it (check_hle_coverage) */
@@ -1358,7 +1367,7 @@ HLE(001952B0, 2) {
 #endif
 
 // D3DDevice_SetPixelShader(handle)
-HLE(0029B020, 1) {
+HLE(0018B440, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_state.ps = nullptr;
     if (!A(0)) return 0;
@@ -1423,7 +1432,7 @@ void HudTrace(uint32_t prim, uint32_t count, uint32_t verts, uint32_t stride) {
     int found = 0;
     for (uint32_t i = 0; i < 256 && found < 10; i++) {
         uint32_t v = R32(g_esp + 4 * i);
-        if (v < 0x11005 || v >= 0x293B24) continue;  // the title's own code (.text)
+        if (v < 0x11005 || v >= 0x187794) continue;  // xref-free: the end of QWC's .text (0x11000 + 0x176794, XBE section table)
         if (R8(v - 5) == 0xE8 || R8(v - 2) == 0xFF || R8(v - 3) == 0xFF || R8(v - 6) == 0xFF) {
             fprintf(stderr, " %08X", v);
             found++;
@@ -1441,7 +1450,7 @@ uint32_t StreamVertices(uint32_t start) {
 }  // namespace
 
 // D3DDevice_DrawVertices(primitive, start, count)
-HLE(0029C4E0, 3) {
+HLE(0018A200, 3) {
     HudTrace(A(0), A(2), StreamVertices(A(1)), g_state.streams[0].stride);
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     SyncDeferred();
@@ -1451,7 +1460,7 @@ HLE(0029C4E0, 3) {
 }
 
 // D3DDevice_DrawIndexedVertices(primitive, count, indices)
-HLE(0029C580, 3) {
+HLE(0018A2A0, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     SyncDeferred();
     const uint8_t* indices = A(2) ? static_cast<const uint8_t*>(HostPtr(A(2))) : nullptr;
@@ -1492,7 +1501,7 @@ uint32_t UpVertices(uint32_t src, uint32_t bytes) { return UpVerticesFrom(HostPt
 }  // namespace
 
 // D3DDevice_DrawVerticesUP(primitive, count, vertices, stride)
-HLE(0029C370, 4) {
+HLE(0018A090, 4) {
     HudTrace(A(0), A(1), A(2), A(3));
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (!g_backend || !A(1) || !A(3)) return 0;
@@ -1533,13 +1542,13 @@ gpu::Immediate g_imm;
 uint32_t g_imm_caller = 0;
 }  // namespace
 
-HLE(0029C820, 1) {  // D3DDevice_Begin(primitive)
+HLE(0018A540, 1) {  // D3DDevice_Begin(primitive)
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_imm.Begin(A(0));
     g_imm_caller = R32(g_esp);
     return 0;
 }
-HLE(0029C7E0, 3) {  // D3DDevice_SetVertexData2f(register, a, b)
+HLE(0018A500, 3) {  // D3DDevice_SetVertexData2f(register, a, b)
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_imm.Set(A(0), ArgF(A(1)), ArgF(A(2)), 0.0f, 1.0f);
     return 0;
@@ -1551,7 +1560,7 @@ HLE(00269AC0, 5) {  // D3DDevice_SetVertexData4f(register, a, b, c, d)
     return 0;
 }
 #endif
-HLE(0029C860, 0) {  // D3DDevice_End
+HLE(0018A580, 0) {  // D3DDevice_End
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (g_imm.Overflowed()) LOG_FIRST(4, "d3d: immediate mode list over %u vertices (from %08X)",
                                       unsigned(gpu::Immediate::kMaxVertices), g_imm_caller);

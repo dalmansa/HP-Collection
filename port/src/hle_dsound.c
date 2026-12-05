@@ -824,7 +824,7 @@ static void ea_tick_watch(void)
     if (g_laps <= 0) return;
     QueryPerformanceCounter(&now);
     if (!g_ea_freq.QuadPart) QueryPerformanceFrequency(&g_ea_freq), g_ea_last = g_ea_t0 = now;
-    t = MEM32(0x00438BACu);
+    t = 0;  /* GoF read its EA clock at 0x00438BAC; not found in QWC yet */
     if (t != g_ea_seen) {
         double gap = (double)(now.QuadPart - g_ea_last.QuadPart) * 1000.0 / (double)g_ea_freq.QuadPart;
         if (gap > g_ea_worst) g_ea_worst = gap;
@@ -893,10 +893,10 @@ static void run_callbacks(uint32_t only_voice, int all)
 /* ── Device ─────────────────────────────────────────────────────────────── */
 
 /* DirectSoundCreate(pguid, ppDirectSound, pUnkOuter) */
-extern void sub_002ABDFF_gen(void);
-void sub_002ABDFF(void)
+extern void sub_0019DC29_gen(void);
+void sub_0019DC29(void)
 {
-    FALLBACK(002ABDFF);
+    FALLBACK(0019DC29);
     EnterCriticalSection(&g_lock);
     start();
     if (!g_ds) {
@@ -910,8 +910,8 @@ void sub_002ABDFF(void)
 }
 
 /* IDirectSound_Release(this) */
-extern void sub_002A9F8B_gen(void);
-void sub_002A9F8B(void) { FALLBACK(002A9F8B); ret_stdcall(0, 1); }
+extern void sub_0019BF22_gen(void);
+void sub_0019BF22(void) { FALLBACK(0019BF22); ret_stdcall(0, 1); }
 
 /* DirectSoundUseFullHRTF(), DirectSoundOverrideSpeakerConfig(dwSpeakerConfig): HRTF is not reproduced */
 #if 0  /* PoA: hp1 001A5FD6 has no match in PoA yet (docs/bringup.md) */
@@ -957,22 +957,22 @@ void sub_001A6DF2(void) { FALLBACK(001A6DF2); ret_stdcall(S_OK_, 1); }
 #endif
 
 /* IDirectSound_SetMixBinHeadroom(this, dwMixBin, dwHeadroom): per-bin headroom is not reproduced */
-extern void sub_002AAC00_gen(void);
+extern void sub_0019CA4E_gen(void);
 // xdk_port: XbSymbolDatabase signature match; ret 0xC
-void sub_002AAC00(void) { FALLBACK(002AAC00); ret_stdcall(S_OK_, 3); }
+void sub_0019CA4E(void) { FALLBACK(0019CA4E); ret_stdcall(S_OK_, 3); }
 
 /* IDirectSound_SetI3DL2Listener(this, pds3dl, dwApply): no room reverb here */
-extern void sub_002ABC39_gen(void);
+extern void sub_0019DA63_gen(void);
 // xdk_port: anchored match; body checked (I3DL2 index, DS3D_DEFERRED): docs/bringup.md, "M4 binding audit"
-void sub_002ABC39(void) { FALLBACK(002ABC39); ret_stdcall(S_OK_, 3); }
+void sub_0019DA63(void) { FALLBACK(0019DA63); ret_stdcall(S_OK_, 3); }
 
 /* IDirectSound_DownloadEffectsImage(this, pvImageBuffer, dwImageSize,
  * pImageLoc, ppImageDesc). Effects run on the console's DSP and are not
  * reproduced; the title gets a zeroed descriptor with no effects. */
-extern void sub_002AABAF_gen(void);
-void sub_002AABAF(void)
+extern void sub_0019CA27_gen(void);
+void sub_0019CA27(void)
 {
-    FALLBACK(002AABAF);
+    FALLBACK(0019CA27);
     if (ARG(4)) {
         uint32_t desc = xbox_HeapAlloc(0x400, 16);
         memset((void *)XBOX_PTR(desc), 0, 0x400);
@@ -986,13 +986,14 @@ void sub_002AABAF(void)
  * effect in the image above, which is not reproduced. GoF's EA audio calls it (0x001E0CED, reverb send levels);
  * the XDK body reads the device's DSP through the object, which here is the zeroed stand-in from
  * DirectSoundCreate, and would write the data through whatever that read gave. */
-extern void sub_002AABD6_gen(void);
+#if 0  /* QWC: no IDirectSound_SetEffectData (GoF 002AABD6) */
 void sub_002AABD6(void)
 {
     FALLBACK(002AABD6);
     TRACE("SetEffectData(effect %u, offset %u, %u bytes): not reproduced", ARG(1), ARG(2), ARG(4));
     ret_stdcall(S_OK_, 6);
 }
+#endif
 
 /* DirectSoundDoWork() */
 #if 0  /* PoA: hp1 001A6EE1 has no match in PoA yet (docs/bringup.md) */
@@ -1037,8 +1038,8 @@ static uint32_t new_buffer(uint32_t desc, uint32_t out)
 }
 
 /* IDirectSound_CreateSoundBuffer(this, pdsbd, ppBuffer, pUnkOuter) */
-extern void sub_002ABC15_gen(void);
-void sub_002ABC15(void) { FALLBACK(002ABC15); ret_stdcall(new_buffer(ARG(1), ARG(2)), 4); }
+extern void sub_0019DA3F_gen(void);
+void sub_0019DA3F(void) { FALLBACK(0019DA3F); ret_stdcall(new_buffer(ARG(1), ARG(2)), 4); }
 
 /* One buffer method: look the voice up under the lock, run the body. */
 typedef uint32_t (*buf_fn)(Voice *v);
@@ -1270,8 +1271,8 @@ BUFFER(SetFormat)
 /* DirectSoundCreateBuffer(pdsbd, ppBuffer). M1 bound this address as DirectSoundCreateStream: hp1's CreateStream
  * is the same bytes calling CDirectSound::CreateSoundStream, while PoA's calls CreateSoundBuffer 0x002ABA56
  * (XbSymbolDatabase names both; xdk_port now drops such look-alikes as callee-conflict). PoA creates no streams. */
-extern void sub_002ABE46_gen(void);
-void sub_002ABE46(void) { FALLBACK(002ABE46); ret_stdcall(new_buffer(ARG(0), ARG(1)), 2); }
+extern void sub_0019DC70_gen(void);
+void sub_0019DC70(void) { FALLBACK(0019DC70); ret_stdcall(new_buffer(ARG(0), ARG(1)), 2); }
 
 /* Flush: every queued packet completes as flushed, and the stream's pending
  * callbacks go to the calling thread before the call returns. */
@@ -1426,36 +1427,36 @@ STREAM(Pause)
 /* ── Entry points: literal definitions, so --exclude-manual finds them ──── */
 
 /* IDirectSoundBuffer_* */
-extern void sub_002A9FA1_gen(void);
-void sub_002A9FA1(void) { buffer_call(sub_002A9FA1_gen, buf_Release, "Release", 1); }
-extern void sub_002AB67F_gen(void);
+extern void sub_0019BF38_gen(void);
+void sub_0019BF38(void) { buffer_call(sub_0019BF38_gen, buf_Release, "Release", 1); }
+extern void sub_0019D48D_gen(void);
 // xdk_port: whole-library run match; body checked (compares the old pointer/size): docs/bringup.md, "M4 binding audit"
-void sub_002AB67F(void) { buffer_call(sub_002AB67F_gen, buf_SetBufferData, "SetBufferData", 3); }
-extern void sub_002AAC74_gen(void);
+void sub_0019D48D(void) { buffer_call(sub_0019D48D_gen, buf_SetBufferData, "SetBufferData", 3); }
+extern void sub_0019CAC2_gen(void);
 // xdk_port: anchored match; body checked (dwFlags bits 1/2 tested in 0x002AF9B5): docs/bringup.md, "M4 binding audit"
-void sub_002AAC74(void) { buffer_call(sub_002AAC74_gen, buf_Play, "Play", 4); }
-extern void sub_002AAC98_gen(void);
-void sub_002AAC98(void) { buffer_call(sub_002AAC98_gen, buf_Stop, "Stop", 1); }
-extern void sub_002AACF0_gen(void);
+void sub_0019CAC2(void) { buffer_call(sub_0019CAC2_gen, buf_Play, "Play", 4); }
+extern void sub_0019CAE6_gen(void);
+void sub_0019CAE6(void) { buffer_call(sub_0019CAE6_gen, buf_Stop, "Stop", 1); }
+extern void sub_0019CAFE_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002AACF0(void) { buffer_call(sub_002AACF0_gen, buf_SetLoopRegion, "SetLoopRegion", 3); }
-extern void sub_002AAD10_gen(void);
+void sub_0019CAFE(void) { buffer_call(sub_0019CAFE_gen, buf_SetLoopRegion, "SetLoopRegion", 3); }
+extern void sub_0019CB1E_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002AAD10(void) { buffer_call(sub_002AAD10_gen, buf_GetStatus, "GetStatus", 2); }
-extern void sub_002AAD4C_gen(void);
+void sub_0019CB1E(void) { buffer_call(sub_0019CB1E_gen, buf_GetStatus, "GetStatus", 2); }
+extern void sub_0019CB5A_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002AAD4C(void) { buffer_call(sub_002AAD4C_gen, buf_SetCurrentPosition, "SetCurrentPosition", 2); }
-extern void sub_002AAC58_gen(void);
+void sub_0019CB5A(void) { buffer_call(sub_0019CB5A_gen, buf_SetCurrentPosition, "SetCurrentPosition", 2); }
+extern void sub_0019CAA6_gen(void);
 /* xboxrecomp: SetMixBinVolumes, not SetVolume as the anchored xdk_port match had it: its body (0x002AAB61 ->
  * 0x002AA336) loops over a DSMIXBINS. Read as SetVolume, the pointer became +inf dB: the gameplay pops and NaN
  * silences (docs/bringup.md, "M3 audio pops") */
-void sub_002AAC58(void) { buffer_call(sub_002AAC58_gen, buf_SetMixBinVolumes, "SetMixBinVolumes", 2); }
-extern void sub_002AB131_gen(void);
+void sub_0019CAA6(void) { buffer_call(sub_0019CAA6_gen, buf_SetMixBinVolumes, "SetMixBinVolumes", 2); }
+extern void sub_0019CF3F_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002AB131(void) { buffer_call(sub_002AB131_gen, buf_SetFrequency, "SetFrequency", 2); }
-extern void sub_002AB14D_gen(void);
+void sub_0019CF3F(void) { buffer_call(sub_0019CF3F_gen, buf_SetFrequency, "SetFrequency", 2); }
+extern void sub_0019CF5B_gen(void);
 // xdk_port: callee match (hp1 and hp2) and XbSymbolDatabase signature agree (docs/bringup.md)
-void sub_002AB14D(void) { buffer_call(sub_002AB14D_gen, buf_SetMixBins, "SetMixBins", 2); }
+void sub_0019CF5B(void) { buffer_call(sub_0019CF5B_gen, buf_SetMixBins, "SetMixBins", 2); }
 
 #if 0  /* PoA: hp1 001A7827 has no match in PoA yet (docs/bringup.md) */
 void sub_001A7827(void) { buffer_call(sub_001A7827_gen, buf_SetMaxDistance, "SetMaxDistance", 3); }
@@ -1486,21 +1487,21 @@ void sub_001A7F37(void) { buffer_call(sub_001A7F37_gen, buf_SetFormat, "SetForma
 #endif
 
 /* by XbSymbolDatabase 5849 signatures; each ret n checked (docs/bringup.md) */
-extern void sub_002AAD2C_gen(void);
+extern void sub_0019CB3A_gen(void);
 // xdk_port: XbSymbolDatabase signature, callee match (hp2) agrees
-void sub_002AAD2C(void) { buffer_call(sub_002AAD2C_gen, buf_GetCurrentPosition, "GetCurrentPosition", 3); }
-extern void sub_002AACD4_gen(void);
-// xdk_port: XbSymbolDatabase signature match
+void sub_0019CB3A(void) { buffer_call(sub_0019CB3A_gen, buf_GetCurrentPosition, "GetCurrentPosition", 3); }
+#if 0  /* QWC: no IDirectSoundBuffer_Pause / PauseEx (GoF 002AACD4 / 002AACB0) */
 void sub_002AACD4(void) { buffer_call(sub_002AACD4_gen, buf_Pause, "Pause", 2); }
-extern void sub_002AACB0_gen(void);
-// xdk_port: XbSymbolDatabase signature match
 void sub_002AACB0(void) { buffer_call(sub_002AACB0_gen, buf_PauseEx, "PauseEx", 4); }
-extern void sub_002AAC3C_gen(void);
+#endif
+extern void sub_0019CA8A_gen(void);
 // xdk_port: XbSymbolDatabase signature match
-void sub_002AAC3C(void) { buffer_call(sub_002AAC3C_gen, buf_Ignore, "SetFilter", 2); }
-extern void sub_002AAC20_gen(void);
-// xdk_port: XbSymbolDatabase signature match
-void sub_002AAC20(void) { buffer_call(sub_002AAC20_gen, buf_Ignore, "SetEG", 2); }
+void sub_0019CA8A(void) { buffer_call(sub_0019CA8A_gen, buf_Ignore, "SetFilter", 2); }
+/* QWC: IDirectSoundBuffer_SetVolume (XbSymbolDatabase 5659; calls CDirectSoundBuffer_SetVolume 0x0019C93D, ret 8).
+ * The GoF body map put SetEG (GoF 002AAC20) here: the wrappers are byte-identical, only the callee tells them apart.
+ * QWC has no SetEG. */
+extern void sub_0019CA6E_gen(void);
+void sub_0019CA6E(void) { buffer_call(sub_0019CA6E_gen, buf_SetVolume, "SetVolume", 2); }
 
 /* CDirectSoundStream_*, reached through the stream vtable */
 #if 0  /* PoA: hp1 001A6696 has no match in PoA yet (docs/bringup.md) */
@@ -1584,6 +1585,7 @@ void sub_001A6EC9(void)
 }
 #endif
 
+#if 0  /* GoF only: its EA sound clock and movie wait (QWC addresses not found yet) */
 /* xboxrecomp: Goblet of Fire's EA sound clock. Its thread (0x001D4B8B) waits on a timer, counts the tick into
  * 0x00438BAC, runs the sound code's tick handlers and re-arms the timer with the same relative time (0x00328BB8)
  * through XAPI's SetWaitableTimer (sub_000F7E20). On the console the thread runs as soon as the timer fires, so the
@@ -1630,3 +1632,4 @@ void sub_000DADA0(void)
     sub_000DADA0_gen();
     if (!(g_eax & 0xFF)) Sleep(1);
 }
+#endif

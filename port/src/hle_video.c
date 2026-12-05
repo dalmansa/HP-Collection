@@ -211,6 +211,7 @@ void sub_001A7450(void)
 }
 #endif
 
+#if 0  /* GoF only: widescreen camera and frame-rate hooks; QWC equivalents not found yet */
 /* xboxrecomp: true 16:9 (Hor+) for Goblet of Fire. Its camera (the object at +0x140 of the scene's renderer) keeps a
  * vertical field of view and an aspect: sub_000CF260 stores the aspect at +0x1E8, sub_000CF210 takes the field of view
  * and derives the horizontal half angle from both (+0x1E0, the culling's), and sub_000CF7F0 builds the projection with
@@ -253,3 +254,4 @@ void sub_00048870(void)
     }
     sub_00048870_gen();
 }
+#endif

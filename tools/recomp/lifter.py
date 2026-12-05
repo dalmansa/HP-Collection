@@ -3937,6 +3937,11 @@ def lift_basic_block(lifter, bb, flag_state=None):
             for jcc, bit in (("js", 0x80), ("je", 0x40), ("jp", 0x04),
                              ("jb", 0x01)):
                 probe = _make_condition(jcc, last_flag_setter, last_flag_ops)
+                # an add/sub's CF reads the tracked _cf, which exists only in functions that need it (adc/sbb);
+                # elsewhere CF is not tracked and reads 0, like AF (Quidditch World Cup: data after a ret, lifted
+                # as `pop es; add ch, ah; lahf`, named an undeclared _cf)
+                if probe and "_cf" in probe[0] and not lifter.needs_cf:
+                    probe = None
                 if probe:
                     bits.append(f"(({probe[0]}) ? 0x{bit:02X}u : 0u)")
             stmts.append("eax = (eax & 0xFFFF00FFu) | ((uint32_t)("
