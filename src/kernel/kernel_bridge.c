@@ -4038,7 +4038,42 @@ static void bridge_ObReferenceObjectByHandle(void)
     uint32_t handle = STACK_ARG(0);
     uint32_t obj_type = STACK_ARG(1);
     uint32_t object_ptr = STACK_ARG(2);
+    (void)obj_type;
     if (object_ptr) BRIDGE_MEM32(object_ptr) = 0;
+
+    /* A worker thread's handle gets an ETHREAD the caller can read.
+     *
+     * XAPI's GetExitCodeThread references the handle and reads the object
+     * itself: DISPATCHER_HEADER.SignalState (+4) says whether the thread has
+     * ended and ETHREAD.ExitStatus (+0x120) is its exit code; a thread still
+     * running reads as STILL_ACTIVE (0x103). With a NULL object it read guest
+     * address 4, always zero, so every thread was running forever --
+     * Quidditch World Cup's main thread polls GetExitCodeThread until its
+     * loader worker (start routine 0x142190) ends and spun there once the
+     * main menu came up. The object is rebuilt from the host thread on every
+     * call, one guest block per handle-table slot. */
+    if ((handle & 0xFF000000u) == BRIDGE_HANDLE_TAG && object_ptr) {
+        static uint32_t s_thread_obj[BRIDGE_HANDLE_MAX];
+        uint32_t i = handle & BRIDGE_HANDLE_MASK;
+        HANDLE h = bridge_resolve_handle(handle);
+        DWORD code;
+        if (i > 0 && i < BRIDGE_HANDLE_MAX && h && GetThreadId(h) != 0
+            && GetExitCodeThread(h, &code)) {
+            uint32_t obj = s_thread_obj[i];
+            int ended = WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
+            if (!obj) {
+                obj = xbox_HeapAlloc(0x140, 16);
+                if (obj) memset(XBOX_TO_NATIVE(obj), 0, 0x140);
+                s_thread_obj[i] = obj;
+            }
+            if (obj) {
+                BRIDGE_MEM8(obj + 0) = 6;               /* ThreadObject */
+                BRIDGE_MEM32(obj + 4) = ended ? 1 : 0;  /* SignalState */
+                BRIDGE_MEM32(obj + 0x120) = ended ? (uint32_t)code : 0x103u;
+                BRIDGE_MEM32(object_ptr) = obj;
+            }
+        }
+    }
     g_eax = 0;  /* STATUS_SUCCESS */
 }
 

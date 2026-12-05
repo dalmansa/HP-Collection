@@ -339,7 +339,9 @@ extern void sub_00189950_gen(void);
 extern void sub_00189980_gen(void);
 extern void sub_00189A60_gen(void);
 extern void sub_00189D60_gen(void);
+extern void sub_0018B3F0_gen(void);
 extern void sub_0018B440_gen(void);
+extern void sub_0018B640_gen(void);
 extern void sub_0018BBF0_gen(void);
 extern void sub_0018C540_gen(void);
 extern void sub_0018C660_gen(void);
@@ -1353,18 +1355,23 @@ HLE(0018AF70, 2) {
 HLE(0018B030, 1) { return 0; }  // D3DDevice_SetShaderConstantMode
 
 // D3DDevice_CreatePixelShader(definition, handle*)
-#if 0  /* PoA: hp1 001952B0 not found in PoA by body match or XbSymbolDatabase 5849; no title push through it (check_hle_coverage) */
-HLE(001952B0, 2) {
+/* QWC 0018B3F0 (XbSymbolDatabase D3DDevice_CreatePixelShader): copies the 0xF0-byte definition into a 0xFC block; without it
+ * SetPixelShader saw only unknown handles and the menu pitch drew with no combiner setup */
+HLE(0018B3F0, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     auto ps = std::make_shared<gpu::PixelShader>();
     std::memcpy(ps->def, HostPtr(A(0)), sizeof(ps->def));
-    uint32_t rec = mem::AllocSystem(16, 16);
+    // the XDK's own layout (refcount, flags, definition pointer, definition), for title code that reads the object
+    uint32_t rec = mem::AllocSystem(0xFC, 16);
+    W32(rec + 0, 1);
+    W32(rec + 4, 1);
+    W32(rec + 8, rec + 0xC);
+    std::memcpy(HostPtr(rec + 0xC), ps->def, sizeof(ps->def));
     ps->handle = rec;
     g_ps[rec] = ps;
     W32(A(1), rec);
     return 0;
 }
-#endif
 
 // D3DDevice_SetPixelShader(handle)
 HLE(0018B440, 1) {
@@ -1401,15 +1408,15 @@ HLE(0018B440, 1) {
 }
 
 // D3DDevice_SetPixelShaderConstant(register, data, count)
-#if 0  /* PoA: hp1 00195500 not found in PoA by body match or XbSymbolDatabase 5849; no title push through it (check_hle_coverage) */
-HLE(00195500, 3) {
+/* QWC 0018B640 (XbSymbolDatabase D3DDevice_SetPixelShaderConstant); its XDK body reads the current shader from the device,
+ * which holds this HLE's handle, not the XDK's object */
+HLE(0018B640, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t reg = A(0), src = A(1), n = A(2);
     for (uint32_t i = 0; i < n && reg + i < 16; i++) std::memcpy(g_state.psc[reg + i].data(), HostPtr(src + i * 16), 16);
     gpu::ApplyPixelConstants(g_state, reg, n);
     return 0;
 }
-#endif
 
 // drawing
 
