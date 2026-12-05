@@ -7,6 +7,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <cstdlib>
 #include <cstring>
 #include <windows.h>
 
@@ -242,6 +243,21 @@ std::atomic<int> g_page_sel{0};
 std::atomic<int> g_page_keys{0};  // arrow keys / Enter / Esc from the window thread, as pad bits (kPad*)
 constexpr int kPageSections[] = {rows::kGameplay, rows::kGraphics, rows::kControls, rows::kAccessibility};
 constexpr int kSectionCount = int(sizeof kPageSections / sizeof kPageSections[0]);
+// xboxrecomp: started by a collection's shell (RECOMP_EMBED_HWND, fb_present.c), the list ends with a row that closes
+// the game, and the shell's menu comes back
+bool Embedded() {
+    static const bool on = [] {
+        const char* e = std::getenv("RECOMP_EMBED_HWND");
+        return e && *e;
+    }();
+    return on;
+}
+int SectionRows() { return kSectionCount + (Embedded() ? 1 : 0); }
+constexpr const char* kReturnLabel = "Return to the collection";
+extern "C" void* xbox_FramebufferWindowHwnd(void);
+void ReturnToCollection() {
+    if (void* w = xbox_FramebufferWindowHwnd()) PostMessageA(HWND(w), WM_CLOSE, 0, 0);  // the game ends (fb_present.c)
+}
 ImFont* g_page_font = nullptr;    // a book face for the page (Windows' Georgia), ImGui's own if it is missing
 
 ImFont* PageFont() { return g_page_font ? g_page_font : ImGui::GetFont(); }
@@ -302,14 +318,19 @@ void ClosePage() {
 void PageInput(uint16_t pressed) {
     int section = g_page_section;
     if (section < 0) {  // the list of sections: A or Right opens one, B or Back closes the page
-        int s = std::clamp(int(g_page_section_sel), 0, kSectionCount - 1);
+        const int n = SectionRows();
+        int s = std::clamp(int(g_page_section_sel), 0, n - 1);
         if (pressed & (kPadB | kPadBack)) {
             ClosePage();
             return;
         }
-        if (pressed & kPadUp) s = (s + kSectionCount - 1) % kSectionCount;
-        if (pressed & kPadDown) s = (s + 1) % kSectionCount;
+        if (pressed & kPadUp) s = (s + n - 1) % n;
+        if (pressed & kPadDown) s = (s + 1) % n;
         g_page_section_sel = s;
+        if (s == kSectionCount) {  // Return to the collection
+            if (pressed & kPadA) ReturnToCollection();
+            return;
+        }
         if (pressed & (kPadA | kPadRight)) {
             g_page_sel = 0;
             g_page_section = s;
@@ -379,10 +400,11 @@ void DrawPausePage() {
              IM_COL32(236, 214, 156, 255), name);
     float top = p0.y + ah * 0.025f + title * 1.35f;
     if (section < 0) {  // the sections, centred and larger, as the game's own menus list their rows
-        int s = std::clamp(int(g_page_section_sel), 0, kSectionCount - 1);
-        float big = ah / 18.0f, gap = big * 1.7f, y0 = (p0.y + p1.y) * 0.5f - gap * float(kSectionCount) * 0.5f;
-        for (int i = 0; i < kSectionCount; i++) {
-            const char* label = rows::PageName(kPageSections[i]);
+        const int n = SectionRows();
+        int s = std::clamp(int(g_page_section_sel), 0, n - 1);
+        float big = ah / 18.0f, gap = big * 1.7f, y0 = (p0.y + p1.y) * 0.5f - gap * float(n) * 0.5f;
+        for (int i = 0; i < n; i++) {
+            const char* label = i < kSectionCount ? rows::PageName(kPageSections[i]) : kReturnLabel;
             float w = PageTextWidth(big, label), y = y0 + gap * float(i);
             if (i == s)
                 dl->AddRectFilled(ImVec2((p0.x + p1.x - w) * 0.5f - big, y - big * 0.15f),
