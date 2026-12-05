@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 /* the register names (eax, esp, ...) the runtime macros expand to */
 #define RECOMP_GENERATED_CODE
@@ -215,4 +216,24 @@ void sub_001A7450(void)
             real0 = now, game0 = MEM32(t + 4), frames0 = MEM32(t);
         }
     }
+}
+
+/* xboxrecomp: the owl's and Buckbeak's climb above 30 fps. A flyer's pitch step sub_002143A0 (thiscall on the flight
+ * body, ret 8: the pitch state, the stick's pitch) first turns the pitch toward the stick by a rate times the frame
+ * time (+0x30), then pulls it toward a speed-set angle by a share of the gap that has no frame time in it:
+ * k = [params + 0x34], with params' flag +0x1C times (1 - stick) * [0x30D0BC] (50). For the owl k is 0.0025 a frame
+ * with the stick centred (params from the flight body's +4: 0x34 = 0.00005). The console ran it 30 times a second;
+ * at 240 fps it was pulled eight times as often and beat the stick, so the flyer barely climbed. Above 30 the share
+ * is made the one 30 frames a second gave: 1 - (1 - k)^(dt * 30), by scaling +0x34 for the call (put back after).
+ * At 30 fps and below the game's step is left as it is. Evidence: docs/bringup.md, "Flying above 30 fps". */
+extern void sub_002143A0_gen(void);
+void sub_002143A0(void)
+{
+    const uint32_t body = ecx, params = MEM32(body + 4);
+    const float dt = MEMF(body + 0x30), stick = MEMF(g_esp + 8), k34 = MEMF(params + 0x34);
+    const float k = k34 * (MEM8(params + 0x1C) ? (1.0f - stick) * MEMF(0x30D0BC) : 1.0f);
+    const int scale = dt > 0.0f && dt < 1.0f / 30.0f && k > 0.0f && k < 1.0f;
+    if (scale) MEMF(params + 0x34) = k34 * ((1.0f - powf(1.0f - k, dt * 30.0f)) / k);
+    sub_002143A0_gen();
+    if (scale) MEMF(params + 0x34) = k34;
 }

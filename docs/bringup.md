@@ -703,3 +703,27 @@ one again (inferred from the call pattern; not checked against the XDK or hardwa
 
 **Fix.** `buf_Play` clears `paused` (and ramps up from silence, as any start). Streams are untouched.
 
+
+## Flying above 30 fps (2026-12-05)
+
+Reported in play at 240 fps, PAL disc: flying the owl, it would hardly climb whatever the stick did. Static read,
+then one run with a log of the flight step and the change below switchable in game.
+
+- The stick: `sub_000A0990` (the flyer's update) reads controller channels 0/1 (pitch) and 2/3 (turn) from the
+  controller object at [0x37463C] and passes (ch0 - ch1)^3 * Flying_Control to the flight step `sub_000A0480`.
+  Flying_Control is the global float at 0x2FBC04 (default 1.0), set by `sub_0009E2F0` from the option
+  "Flying_Control" ("normal|1|reverse|-1", listener `sub_0006C1E0`, registered at 0x0006CE64). The log showed the
+  stick's pitch reaching +-1 both ways, and Flying Control at -1 (reverse) in that save.
+- The step: `sub_00215140` integrates the flight body ([flyer + 0xFC]; params at body + 4, frame time in seconds at
+  body + 0x30). Forces, speed limit and turns are all scaled by the frame time. The pitch step `sub_002143A0`
+  first moves the pitch (body + 8) toward stick * params+0x20 (1.2, limited to params+0x2C, 3.0, a second) times
+  the frame time, then adds (target - pitch) * k with no frame time: the target is params+0x24 less a share of the
+  speed, k = params+0x34 (0.00005), times (1 - stick) * [0x30D0BC] (50) when params+0x1C is set (it is, for the owl).
+  Note that the sign test at 0x00214468 (`shr edx, 0x1f; cmp dl, 0xff`) never matches, so the factor is
+  always (1 - stick).
+- At the console's 30 fps that pull is 0.0025 of the gap a frame with the stick centred; at 240 fps it ran eight
+  times as often and held the nose down against the stick.
+
+`hle_video.c` `sub_002143A0`: above 30 fps the call runs with params+0x34 scaled so that the share per frame is
+1 - (1 - k)^(dt * 30), the share 30 frames a second gave over the same time, and put back after. At 30 fps and
+below nothing changes. Run (240 fps, the owl): with the change it climbs as expected.
