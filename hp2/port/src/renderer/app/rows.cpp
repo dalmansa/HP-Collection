@@ -190,7 +190,7 @@ const Row kAccessibilityRows[] = {
 };
 const Row kEnhancementsRows[] = {
     Head("Hogwarts grounds"),
-    Val(kExploreGrounds, "Explore Hogwarts Grounds (experimental)", true),
+    Val(kExploreGrounds, "Explore Hogwarts Grounds", true),
     Head("Broom"),
     Val(kBroomLandFlat, "Broom lands anywhere flat", true),
 };
