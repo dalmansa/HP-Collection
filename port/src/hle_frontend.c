@@ -33,8 +33,11 @@
  *  - the title menu (GOF_TS, the options under the Goblet, cycled with left / right) has a Quit option of its own, added
  *    only when _global.platform is "WIN" (the PC release: $GUI_MAIN_MENU_QUIT, in every language of the disc). Its
  *    platform test's BranchIfTrue (GOF_TS.apt 0x1644, operand 0x1648: 0x12, past the Quit option) gets a 0, so the
- *    option is always added. Choosing it calls Game.Quit, sub_0006AF80, which the override below takes to the
- *    desktop.
+ *    option is always added. Choosing it would call Game.Quit (sub_0006AF80, which the Xbox build also calls as it
+ *    starts, so it can't be the way out): those 24 bytes (0x1554-0x156B) send EAUKAudio.SendEvent with "Quit To
+ *    Desktop" instead, which the dispatcher below takes to leave, and branch past the rest, filled with Not opcodes
+ *    (never run; the loader's walker reads every opcode). The words go over a Trace's .const string ("open bonus
+ *    movies menu").
  *  - the pause menu (GOF_IG_PS: Resume, End Level, Options, Quit to the title...) builds its rows with AddMenuItem into
  *    six slots, menu_0..menu_5, which are never all used in one player. Its script gets AddMenuItem("Quit To Desktop")
  *    when a slot is left, and acceptFn is wrapped: with that row focused A sends EAUKAudio.SendEvent with the row's
@@ -55,7 +58,6 @@
 extern int app_SettingsItem(void);           /* hppoa.toml settings_item (scda/app/app.cpp) */
 extern int app_QuitItem(void);               /* hppoa.toml quit_item (scda/app/app.cpp) */
 extern void __stdcall xbox_HalReturnToFirmware(unsigned long routine);
-extern void sub_0006AF80_gen(void);
 extern void app_OpenSettingsPage(int where); /* scda/app/menu.cpp: 2 opens it until it is closed */
 extern uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment); /* src/kernel/xbox_memory_layout.c */
 extern void sub_0006E970_gen(void);
@@ -412,7 +414,8 @@ static uint32_t options_page(uint32_t apt, uint32_t cst)
 
 /* ── Quit to the desktop ──────────────────────────────────────────────────────────────────────────────────────────── */
 /* the title menu, GOF_TS */
-enum { kTsAptLen = 9832, kTsRecord = 0x120, kTsQuitBranch = 0x1648 };
+enum { kTsAptLen = 9832, kTsConstLen = 4720, kTsRecord = 0x120, kTsQuitBranch = 0x1648, kTsQuitCall = 0x1554,
+       kTsMarker = 0xE44 };
 #define kTsAptFnv 0xE26B5AD4u
 #define kTsConstFnv 0x7FB80FDAu
 
@@ -515,23 +518,23 @@ static uint32_t pause_page(uint32_t apt, uint32_t cst)
     return b;
 }
 
-/* the title menu's Quit option, always added */
+/* the title menu's Quit option, always added, and sending "Quit To Desktop" */
+static const uint8_t kTsQuitCode[24] = {
+    kPushConst, 81 /* "Quit To Desktop" */, kPushConst, 1 /* gui_pause_screen */, kPushConst, 2 /* sfxevent */,
+    kPushByte, 3, kPushGlobal, kGetNamedMember, 3 /* EAUKAudio */, kCallNamedMethodPop, 4 /* SendEvent */,
+    kBranch, 0, 0, 0x14, 0, 0, 0 /* -> 0x157C */, kNot, kNot, kNot, kNot,
+};
 static void title_quit(uint32_t apt, uint32_t cst)
 {
-    if (MEM32(cst + 20) != kTsRecord || MEM32(apt + kTsQuitBranch) != 0x12u) return;
-    if (fnv(apt, kTsAptLen) != kTsAptFnv || fnv(cst, 4720) != kTsConstFnv) return;
-    MEM32(apt + kTsQuitBranch) = 0;
-    fprintf(stderr, "[MENU] GOF_TS: title menu has Quit\n");
-}
-
-/* sub_0006AF80: Game.Quit, the title menu's Quit (the PC release's way out): the desktop */
-void sub_0006AF80(void)
-{
-    if (app_QuitItem()) {
-        fprintf(stderr, "[MENU] Quit\n");
-        xbox_HalReturnToFirmware(2);  /* the dashboard's place: the process ends */
+    if (MEM32(cst + 20) != kTsRecord) return;
+    if (fnv(cst, kTsConstLen) == kTsConstFnv && text_is(cst + kTsMarker, "open bonus movies menu")) {
+        for (uint32_t j = 0; j < 24; j++) MEM8(cst + kTsMarker + j) = j < sizeof kQuitText ? (uint8_t)kQuitText[j] : 0;
     }
-    sub_0006AF80_gen();
+    if (MEM32(apt + kTsQuitBranch) == 0x12u && fnv(apt, kTsAptLen) == kTsAptFnv) {
+        MEM32(apt + kTsQuitBranch) = 0;
+        memcpy((void *)XBOX_PTR(apt + kTsQuitCall), kTsQuitCode, sizeof kTsQuitCode);
+        fprintf(stderr, "[MENU] GOF_TS: title menu has Quit\n");
+    }
 }
 
 /* sub_0006E970(owner, apt, const, entry): queues an APT movie's load, on the first stream of its .big and on a cached
@@ -561,7 +564,7 @@ static int text_is(uint32_t s, const char *want)
 
 /* sub_000973A0(event), cdecl: hands an event to its listeners. EAUKAudio.SendEvent (sub_0006AD10) sends one built on
  * its stack: {its channel (0x37AE74's), &strings, the three arguments as strings}. The new row's marker opens the
- * settings page and goes no further. */
+ * settings page and goes no further; "Quit To Desktop" leaves. */
 void sub_000973A0(void)
 {
     uint32_t ev = MEM32(g_esp + 4), ch = MEM32(0x0037AE74u);
@@ -573,6 +576,10 @@ void sub_000973A0(void)
             g_eax = 0;
             g_esp += 4;
             return;
+        }
+        if (s && text_is(s, kQuitText) && app_QuitItem()) {  /* the title menu's Quit, the pause menu's new row */
+            fprintf(stderr, "[MENU] Quit To Desktop\n");
+            xbox_HalReturnToFirmware(2);  /* the dashboard's place: the process ends */
         }
     }
     sub_000973A0_gen();
