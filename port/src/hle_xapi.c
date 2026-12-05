@@ -1,7 +1,7 @@
 /**
  * XAPI start-up checks that only make sense on a console with the real disc.
  *
- * sub_00155251, XAPI 5659's disc authentication (from XapiInitProcess at
+  * hp1 sub_00155251, XAPI 5659's disc authentication (from XapiInitProcess at
  * 0x155482): when the certificate asks for DVD-X2 media and carries the
  * newer security flag (cert +0x1D8 bit 0, which HP: Chamber of Secrets'
  * XDK 5028 certificate lacks), it reads the drive's authentication page
@@ -35,19 +35,17 @@ static int hle_on(void)
 }
 
 /* NTSTATUS XapiAuthenticateDisc(void) (no stack arguments) */
-/* PoA's XapiInitProcess (0x000117AB, XDK 5849) has no disc authentication: after the call whose result it stores
- * at 0x3CB6D4 (hp1's call to 0x00155251 follows the same store) it maps \Device\Harddisk0\partition1\
- * (sub_0001179A) and checks the cache and utility drives and the kernel version; none of hp1's auth chain
- * (0x0015519A, 0x00155251) has a PoA match. Nothing to bind; kept for the other HP titles. */
-#if 0  /* PoA: not linked, see above */
-void sub_00155251(void)
+/* QWC: sub_00166BDC, called from XapiInitProcess at 0x00166E0D; byte for byte hp1's 0x00155251 (same frame
+ * 0x6CC, the same cert +0x1D8 test) and its verifier 0x00166B25 matches hp1's 0x0015519A. Without it the title read
+ * the authentication page and booted to the dashboard before main (hppoa_run.log: launch data type 1, empty path). */
+extern void sub_00166BDC_gen(void);
+void sub_00166BDC(void)
 {
     if (!hle_on()) {
-        sub_00155251_gen();
+        sub_00166BDC_gen();
         return;
     }
     fprintf(stderr, "[XAPI] disc authentication: skipped, the disc counts as authentic\n");
     g_eax = 0;
     g_esp += 4;
 }
-#endif
