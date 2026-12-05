@@ -69,6 +69,8 @@ const Entry kEntries[] = {
      "holding Start or Back for half a second fast-forwards a cutscene to its own end (muted, the picture held); false as the Xbox (not working in this beta yet)"},
     {"settings_item", "RECOMP_SETTINGS_ITEM", Kind::Bool, FIELD(settings_item), 0, 0,
      "the title menu's and the pause menu's Options have a PC Settings row that opens the settings page; false as the Xbox (from the menu's next load)"},
+    {"quit_item", "RECOMP_QUIT_ITEM", Kind::Bool, FIELD(quit_item), 0, 0,
+     "the title menu offers Quit (the PC release's own) and the pause menu Quit To Desktop, both leaving to the desktop; false as the Xbox (from the menu's next load)"},
     {"cutscene_bars", nullptr, Kind::Bool, FIELD(cutscene_bars), 0, 0,
      "16:9: cutscenes fill the screen and keep the console's black bars over the picture (subtitles in the bottom one)"},
     {"debug_menu", "RECOMP_DEBUG_MENU", Kind::Bool, FIELD(debug_menu), 0, 0,
@@ -87,6 +89,8 @@ const Entry kEntries[] = {
      "frame rate: 0 the game's own (30, as on the Xbox), 30, 60, a cap above it (120, 144, 165, 240), 'unlocked' as fast as vsync / the PC allow; the game clock keeps its speed at any rate"},
     {"speakers", "RECOMP_SPEAKERS", Kind::U32, FIELD(speakers), 2, 6,
      "2 stereo, 6 5.1 surround (the console's speaker mix, each channel to its own speaker); takes a restart"},
+    {"language", nullptr, Kind::U32, FIELD(language), 0, 9,
+     "the console's language, which the game plays in when its disc has it: 0 Windows' language, 1 English, 3 German, 4 French, 5 Spanish, 6 Italian; takes a restart"},
     {"colorblind", nullptr, Kind::ColorBlind, FIELD(colorblind), 0, 0,
      "colour-blind correction over the finished frame: 'off', 'protanopia', 'deuteranopia' or 'tritanopia'"},
     {"colorblind_strength", nullptr, Kind::U32, FIELD(colorblind_strength), 0, 100, "0 to 100 %"},
@@ -478,6 +482,7 @@ std::recursive_mutex& UiLock() {
 extern "C" int app_Speakers(void) { return app::Get().speakers == 6 ? 6 : 2; }
 extern "C" int app_CutsceneSkip(void) { return app::Get().cutscene_skip; }
 extern "C" int app_SettingsItem(void) { return app::Get().settings_item; }
+extern "C" int app_QuitItem(void) { return app::Get().quit_item; }
 extern "C" uint32_t app_FpsLimit(void) { return app::Get().fps_limit; }
 extern "C" int app_DebugMenu(void) { return app::Get().debug_menu; }
 extern "C" int app_IntroSkip(void) { return app::Get().intro_skip; }
@@ -493,6 +498,8 @@ extern "C" void hppoa_SettingsInit(void) {
     app::SetEnvDefault("RECOMP_ASPECT", app::kAspectNames[uint32_t(s.aspect)]);
     // the kernel layer opens xbox_kernel.log (or stays silent) as it starts, after this
     app::SetEnvDefault("RECOMP_DEBUG_LOGS", s.debug_logs ? "1" : "0");
+    // the kernel's XC_LANGUAGE answer (src/kernel/kernel_xbox.c), Windows' language when 0
+    if (s.language) app::SetEnvDefault("RECOMP_LANGUAGE", std::to_string(s.language));
 }
 
 // hle_video.c: the gameplay cameras' field of view

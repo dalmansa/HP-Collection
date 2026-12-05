@@ -63,6 +63,7 @@ struct Settings {
     bool intro_skip = true;            // xboxrecomp: the start-up logo movies are left out (hle_video.c)
     bool cutscene_skip = true;         // xboxrecomp: holding Start/Back fast-forwards a cutscene to its end (hle_skip.c)
     bool settings_item = true;         // xboxrecomp: the Options menus' PC Settings row opens the settings page (hle_frontend.c)
+    bool quit_item = true;             // xboxrecomp: Quit on the title menu and Quit To Desktop on the pause menu (hle_frontend.c)
     bool cutscene_bars = true;         // xboxrecomp: 16:9's zoomed cutscenes keep the console's black bars over the picture
     bool debug_menu = false;           // xboxrecomp: the front end may open the developer debug menu (hle_debug.c)
     bool debug_logs = false;           // RECOMP_DEBUG_LOGS: hppoa_run.log (launcher) and xbox_kernel.log, from the next start
@@ -84,6 +85,7 @@ struct Settings {
     uint32_t colorblind = 0;           // ColorBlind: correction filter over the finished frame
     uint32_t colorblind_strength = 100;  // 0 to 100 %
     uint32_t speakers = 2;             // xboxrecomp: 2 stereo, 6 5.1 surround (hle_dsound.c, at start)
+    uint32_t language = 0;             // xboxrecomp: the console's language (kernel XC_LANGUAGE), 0 Windows'
     bool kbm = true;                   // keyboard and mouse drive pad 1 alongside a controller
     uint32_t mouse_sensitivity = 50;   // 1 to 100
     bool mouse_invert_y = false;

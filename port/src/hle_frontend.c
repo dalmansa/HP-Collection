@@ -29,6 +29,19 @@
  * changed unless the .apt and .const are byte for byte the disc's (length and FNV-1a hash), and the menus then load
  * as the Xbox's.
  *
+ * Quit to the desktop (hppoa.toml quit_item, on by default), as HP1 and HP3 have it in their menus:
+ *  - the title menu (GOF_TS, the options under the Goblet, cycled with left / right) has a Quit option of its own, added
+ *    only when _global.platform is "WIN" (the PC release: $GUI_MAIN_MENU_QUIT, in every language of the disc). Its
+ *    platform test's BranchIfTrue (GOF_TS.apt 0x1644, operand 0x1648: 0x12, past the Quit option) gets a 0, so the
+ *    option is always added. Choosing it calls Game.Quit, sub_0006AF80, which the override below takes to the
+ *    desktop.
+ *  - the pause menu (GOF_IG_PS: Resume, End Level, Options, Quit to the title...) builds its rows with AddMenuItem into
+ *    six slots, menu_0..menu_5, which are never all used in one player. Its script gets AddMenuItem("Quit To Desktop")
+ *    when a slot is left, and acceptFn is wrapped: with that row focused A sends EAUKAudio.SendEvent with the row's
+ *    words, which the dispatcher below takes to leave; otherwise the original runs. The page is built in a buffer as
+ *    the Options pages are (only its frame script changes); the row's words and the original's new name are written
+ *    over two .const strings that only Trace reads ("Leave Screen", "Resume Game").
+ *
  * Built into the recompile with --exclude-manual naming this file (regen.sh).
  */
 
@@ -40,6 +53,9 @@
 #include "recomp/gen/recomp_types.h"
 
 extern int app_SettingsItem(void);           /* hppoa.toml settings_item (scda/app/app.cpp) */
+extern int app_QuitItem(void);               /* hppoa.toml quit_item (scda/app/app.cpp) */
+extern void __stdcall xbox_HalReturnToFirmware(unsigned long routine);
+extern void sub_0006AF80_gen(void);
 extern void app_OpenSettingsPage(int where); /* scda/app/menu.cpp: 2 opens it until it is closed */
 extern uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment); /* src/kernel/xbox_memory_layout.c */
 extern void sub_0006E970_gen(void);
@@ -47,13 +63,15 @@ extern void sub_000973A0_gen(void);
 
 static const char kMarker[] = "xbrPCSettings"; /* SendEvent's third argument from the new row */
 static const char kRowText[] = "PC Settings";
+static const char kQuitText[] = "Quit To Desktop"; /* the pause row's words, and its SendEvent marker */
 
 /* ── APT bytecode (opcodes as EA's interpreter and the walker sub_00077470 read them) ───────────────────────────── */
 enum {
     kNot = 0x12, kEquals2 = 0x49, kSetMember = 0x4F, kCallMethod = 0x52, kPushZero = 0x59, kPushOne = 0x5A,
     kPushThis = 0x70, kPushGlobal = 0x71, kPushTrue = 0x73, kPushFalse = 0x74, kStop = 0x07, kEnd = 0x00,
     kDefineFunction2 = 0x8E, kBranch = 0x99, kBranchIfTrue = 0x9D, kPushConst = 0xA2, kGetNamedMember = 0xAF,
-    kCallNamedMethodPop = 0xB2, kPushByte = 0xB5, kPushRegister = 0xB9,
+    kCallNamedMethodPop = 0xB2, kPushByte = 0xB5, kPushRegister = 0xB9, kLess2 = 0x48, kPushValueOfVar = 0xAE,
+    kCallNamedFuncPop = 0xB0,
 };
 #define kFnFlags 0x012Au /* DefineFunction2: _global preloaded, this / arguments / super suppressed (as the pages' own) */
 
@@ -392,6 +410,130 @@ static uint32_t options_page(uint32_t apt, uint32_t cst)
     return 0;
 }
 
+/* ── Quit to the desktop ──────────────────────────────────────────────────────────────────────────────────────────── */
+/* the title menu, GOF_TS */
+enum { kTsAptLen = 9832, kTsRecord = 0x120, kTsQuitBranch = 0x1648 };
+#define kTsAptFnv 0xE26B5AD4u
+#define kTsConstFnv 0x7FB80FDAu
+
+/* the pause menu, GOF_IG_PS: constant pool indices, and the .const strings written over {offset, disc's, room} */
+enum {
+    kPsAptLen = 6669, kPsConstLen = 3769, kPsRecord = 0x100, kPsAction = 0x3D8, kPsCode = 0x7B8, kPsStop = 0x140D,
+    kPsSM = 3, kPsRoot = 24, kPsNextMenuItem = 28, kPsLevelName = 29, kPsResumeGame = 34 /* -> xbrAccept */,
+    kPsLeaveScreen = 43 /* -> "Quit To Desktop" */, kPsChannel = 72 /* gui_pause_screen */, kPsSfxevent = 73,
+    kPsEAUKAudio = 74, kPsSendEvent = 75, kPsGetFocusedMember = 82, kPsFM = 30, kPsAcceptFn = 113,
+    kPsAddMenuItem = 133, kPsSlots = 6 /* menu_0..menu_5 */,
+};
+#define kPsAptFnv 0x7DADA552u
+#define kPsConstFnv 0x41C58F22u
+static const struct { uint32_t off; const char *old, *now; uint32_t room; } kPsNames[] = {
+    {0x97C, "Leave Screen", kQuitText, 16}, {0x91C, "Resume Game", "xbrAccept", 12},
+};
+static uint32_t g_ps_buf, g_ps_const_fnv;
+static int text_is(uint32_t s, const char *want);
+
+static int ps_names_are_disc(uint32_t cst)
+{
+    for (size_t i = 0; i < sizeof kPsNames / sizeof kPsNames[0]; i++)
+        if (!text_is(cst + kPsNames[i].off, kPsNames[i].old)) return 0;
+    return 1;
+}
+
+/* the pause page's new script, after its own: the Quit To Desktop row when a slot is left, and acceptFn wrapped */
+static void ps_script(Asm *a, uint32_t anon, uint32_t noparams)
+{
+    /* if (nextMenuItem < 6) AddMenuItem("Quit To Desktop", true) */
+    emit2(a, kPushValueOfVar, kPsNextMenuItem), emit2(a, kPushByte, kPsSlots), emit(a, kLess2), emit(a, kNot);
+    uint32_t full = branch(a, kBranchIfTrue);
+    emit(a, kPushTrue), emit2(a, kPushConst, kPsLeaveScreen), emit2(a, kPushByte, 2);
+    emit2(a, kCallNamedFuncPop, kPsAddMenuItem);
+    patch_to(a, full);
+
+    /* this.xbrAccept = this.acceptFn; this.acceptFn = function () { ... } */
+    emit(a, kPushThis), emit2(a, kPushConst, kPsResumeGame), emit(a, kPushThis), emit2(a, kGetNamedMember, kPsAcceptFn);
+    emit(a, kSetMember);
+    emit(a, kPushThis), emit2(a, kPushConst, kPsAcceptFn);
+    uint32_t fn = function(a, anon, 0, 2, noparams);
+    /* _global.root.SM.FM.getFocusedMember().level_name == "Quit To Desktop" */
+    emit(a, kPushZero);
+    const uint8_t fm[] = {kPsRoot, kPsSM, kPsFM};
+    root_path(a, fm, 3);
+    emit2(a, kPushConst, kPsGetFocusedMember), emit(a, kCallMethod);
+    emit2(a, kGetNamedMember, kPsLevelName), emit2(a, kPushConst, kPsLeaveScreen), emit(a, kEquals2), emit(a, kNot);
+    uint32_t other = branch(a, kBranchIfTrue);
+    emit2(a, kPushConst, kPsLeaveScreen), emit2(a, kPushConst, kPsChannel), emit2(a, kPushConst, kPsSfxevent);
+    emit2(a, kPushByte, 3);
+    emit(a, kPushGlobal), emit2(a, kGetNamedMember, kPsEAUKAudio), emit2(a, kCallNamedMethodPop, kPsSendEvent);
+    uint32_t done = branch(a, kBranch);
+    patch_to(a, other);
+    emit(a, kPushZero);
+    const uint8_t r[] = {kPsRoot};
+    root_path(a, r, 1);
+    emit2(a, kCallNamedMethodPop, kPsResumeGame);
+    patch_to(a, done);
+    end_function(a, fn);
+    emit(a, kSetMember);
+}
+
+static uint32_t pause_page(uint32_t apt, uint32_t cst)
+{
+    if (MEM32(cst + 20) != kPsRecord) return 0;
+    uint32_t h = fnv(cst, kPsConstLen);
+    if (h == kPsConstFnv && ps_names_are_disc(cst)) {
+        for (size_t i = 0; i < sizeof kPsNames / sizeof kPsNames[0]; i++) {
+            const char *s = kPsNames[i].now;
+            for (uint32_t j = 0; j < kPsNames[i].room; j++) MEM8(cst + kPsNames[i].off + j) = j < strlen(s) ? (uint8_t)s[j] : 0;
+        }
+        g_ps_const_fnv = fnv(cst, kPsConstLen);
+    } else if (!g_ps_const_fnv || h != g_ps_const_fnv) {
+        return 0;
+    }
+    if (g_ps_buf && MEM32(g_ps_buf + kPsAction + 4) != kPsCode) return g_ps_buf;  /* built */
+    if (fnv(apt, kPsAptLen) != kPsAptFnv) {
+        fprintf(stderr, "[MENU] GOF_IG_PS.apt is not the disc's: no Quit To Desktop row\n");
+        return 0;
+    }
+    const uint32_t extra = 1024;
+    if (!g_ps_buf && !(g_ps_buf = xbox_HeapAlloc(kPsAptLen + extra, 16))) return 0;
+    uint32_t b = g_ps_buf;
+    memset((void *)XBOX_PTR(b), 0, kPsAptLen + extra);
+    memcpy((void *)XBOX_PTR(b), (const void *)XBOX_PTR(apt), kPsAptLen);
+    Asm a = {b, (kPsAptLen + 3) & ~3u};
+    uint32_t anon = put_string(&a, "");  /* the wrapper's name ("") */
+    uint32_t noparams = a.p;
+    word(&a, 0), word(&a, 0);
+    uint32_t code = a.p;
+    for (uint32_t i = kPsCode; i < kPsStop; i++) emit(&a, MEM8(b + i));
+    ps_script(&a, anon, noparams);
+    emit(&a, kStop), emit(&a, kEnd);
+    MEM32(b + kPsAction + 4) = code;
+    if (a.p > kPsAptLen + extra) {
+        fprintf(stderr, "[MENU] GOF_IG_PS: the page outgrew its buffer\n");
+        return 0;
+    }
+    fprintf(stderr, "[MENU] GOF_IG_PS: pause menu has a Quit To Desktop row (%u bytes added)\n", a.p - kPsAptLen);
+    return b;
+}
+
+/* the title menu's Quit option, always added */
+static void title_quit(uint32_t apt, uint32_t cst)
+{
+    if (MEM32(cst + 20) != kTsRecord || MEM32(apt + kTsQuitBranch) != 0x12u) return;
+    if (fnv(apt, kTsAptLen) != kTsAptFnv || fnv(cst, 4720) != kTsConstFnv) return;
+    MEM32(apt + kTsQuitBranch) = 0;
+    fprintf(stderr, "[MENU] GOF_TS: title menu has Quit\n");
+}
+
+/* sub_0006AF80: Game.Quit, the title menu's Quit (the PC release's way out): the desktop */
+void sub_0006AF80(void)
+{
+    if (app_QuitItem()) {
+        fprintf(stderr, "[MENU] Quit\n");
+        xbox_HalReturnToFirmware(2);  /* the dashboard's place: the process ends */
+    }
+    sub_0006AF80_gen();
+}
+
 /* sub_0006E970(owner, apt, const, entry): queues an APT movie's load, on the first stream of its .big and on a cached
  * one alike (sub_00066CB0) */
 void sub_0006E970(void)
@@ -399,6 +541,11 @@ void sub_0006E970(void)
     uint32_t apt = MEM32(g_esp + 8), cst = MEM32(g_esp + 12);
     if (apt && cst && app_SettingsItem()) {
         uint32_t page = options_page(apt, cst);
+        if (page) MEM32(g_esp + 8) = page;
+    }
+    if (apt && cst && app_QuitItem()) {
+        title_quit(apt, cst);
+        uint32_t page = pause_page(apt, cst);
         if (page) MEM32(g_esp + 8) = page;
     }
     sub_0006E970_gen();
