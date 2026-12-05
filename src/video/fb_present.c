@@ -485,6 +485,22 @@ static void fb_display_from_env(void)
 
 /* Window thread. SCDA's ApplyDisplay (src/app/main.cpp): the previous mode
  * change undone first, the desktop's own size is no mode change. */
+/* xboxrecomp: RECOMP_EMBED_HWND=<hex window handle>: the window is made a child of that window (a collection's
+ * shell that keeps one window for several games) and always fills its client area; the shell owns the display mode,
+ * so the windowed / borderless / fullscreen settings and Alt+Enter leave it alone. The game ends when that window
+ * goes away. */
+static HWND s_embed;
+
+static void fb_embed_fit(HWND h)
+{
+    RECT p, c;
+    GetClientRect(s_embed, &p);
+    GetWindowRect(h, &c);
+    MapWindowPoints(HWND_DESKTOP, s_embed, (POINT *)&c, 2);
+    if (c.left != 0 || c.top != 0 || c.right != p.right || c.bottom != p.bottom)
+        SetWindowPos(h, HWND_TOP, 0, 0, p.right, p.bottom, SWP_NOACTIVATE);
+}
+
 static void fb_apply_display(HWND h)
 {
     HMONITOR mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
@@ -492,6 +508,11 @@ static void fb_apply_display(HWND h)
     int mode = (int)s_disp_mode, w = (int)s_disp_w, hh = (int)s_disp_h;
     LONG_PTR visible = IsWindowVisible(h) ? WS_VISIBLE : 0;
     DEVMODEA desk;
+
+    if (s_embed) {
+        fb_embed_fit(h);
+        return;
+    }
 
     memset(&mi, 0, sizeof(mi));
     mi.cbSize = sizeof(mi);
@@ -702,11 +723,29 @@ static DWORD WINAPI fb_thread(LPVOID unused)
         fb_window_size(&ww, &hh);
         r.left = 0; r.top = 0; r.right = ww; r.bottom = hh;
     }
-    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    {
+        const char *e = getenv("RECOMP_EMBED_HWND");
+        HWND p = e && *e ? (HWND)(uintptr_t)strtoull(e, NULL, 16) : NULL;
+        if (p && IsWindow(p)) {
+            s_embed = p;
+            fprintf(stderr, "  [FBWIN] embedded in window %p\n", (void *)p);
+        } else if (e && *e) {
+            fprintf(stderr, "  [FBWIN] RECOMP_EMBED_HWND=%s is not a window, a window of its own\n", e);
+        }
+    }
+    if (!s_embed)
+        AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     /* RECOMP_NO_ACTIVATE=1 (unattended tests): the window opens behind the others without taking the focus; the
      * game runs the same unfocused, driven by the trainer's pad injection */
     const char *no_act = getenv("RECOMP_NO_ACTIVATE");
     int quiet = no_act && no_act[0] == '1';
+    if (s_embed) {
+        GetClientRect(s_embed, &r);
+        hwnd = CreateWindowExA(0, "XboxRecompFramebuffer", "Xbox Recomp - Framebuffer",
+                               WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, r.right, r.bottom,
+                               s_embed, NULL, GetModuleHandleA(NULL), NULL);
+        quiet = 0;
+    } else
     hwnd = CreateWindowExA(0, "XboxRecompFramebuffer", "Xbox Recomp - Framebuffer",
                            WS_OVERLAPPEDWINDOW | (quiet ? 0 : WS_VISIBLE),
                            CW_USEDEFAULT, CW_USEDEFAULT,
@@ -722,7 +761,9 @@ static DWORD WINAPI fb_thread(LPVOID unused)
     }
     s_hwnd = hwnd;
     fb_display_from_env();
-    if (s_disp_mode != XBOX_DISPLAY_WINDOWED)
+    if (s_embed)
+        SetFocus(hwnd);
+    else if (s_disp_mode != XBOX_DISPLAY_WINDOWED)
         fb_apply_display(hwnd);
     hdc = GetDC(hwnd);
     /* Smooth scaling; COLORONCOLOR would be nearest-neighbour. */
@@ -747,6 +788,13 @@ static DWORD WINAPI fb_thread(LPVOID unused)
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageA(&msg);
+        }
+        if (s_embed) {
+            if (!IsWindow(s_embed)) {
+                fprintf(stderr, "  [FBWIN] the embedding window is gone, the game ends\n");
+                fb_end_process();
+            }
+            fb_embed_fit(hwnd);
         }
         if (s_presenter) {
             XboxPresentInfo pi;
