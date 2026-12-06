@@ -701,6 +701,16 @@ void sub_000ED490(void)
     if (mine) {
         s_opt_trace++;
         fprintf(stderr, "[VM] options +0x%X in\n", off);
+        if (off == 0xF9E) {  /* OnConstruct: the code as the interpreter sees it, around both patches */
+            static const uint32_t spans[][2] = {{0x1398, 0x1430}, {0x2210, 0x2240}};
+            fprintf(stderr, "[VM] code at %08X, object %08X\n", s_opt_code, MEM32(g_esp + 4));
+            for (int k = 0; k < 2; k++)
+                for (uint32_t o = spans[k][0]; o < spans[k][1]; o += 16) {
+                    fprintf(stderr, "[VM] %04X:", o);
+                    for (uint32_t i = 0; i < 16; i++) fprintf(stderr, " %02X", MEM8(s_opt_code + o + i));
+                    fprintf(stderr, "\n");
+                }
+        }
     }
     sub_000ED490_gen();
     if (mine) fprintf(stderr, "[VM] options +0x%X out\n", off);

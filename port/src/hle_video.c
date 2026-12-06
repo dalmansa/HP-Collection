@@ -324,3 +324,18 @@ void sub_00137D50(void)
     }
     sub_00137D50_gen();
 }
+
+/* xboxrecomp: Quidditch World Cup's movies (the EA, WB and intro logos at boot, .tgq) stay 4:3 in 16:9. The front end's
+ * General_PlayMovie native (sub_000E2050, hash 0x0C3600C2 in the natives table) sets up EA's movie player
+ * (sub_000E0620) and returns when the movie has played: its frames, drawn at 640 x 480, are presented with side bars
+ * meanwhile (hppoa_Frame43). [MOVIE] says how long each took, the check that it does block. */
+extern void hppoa_Frame43(int on); /* scda/xdk/hle_d3d8.cpp */
+extern void sub_000E2050_gen(void);
+void sub_000E2050(void)
+{
+    ULONGLONG t0 = GetTickCount64();
+    hppoa_Frame43(1);
+    sub_000E2050_gen();
+    hppoa_Frame43(0);
+    fprintf(stderr, "[MOVIE] played in %llu ms\n", GetTickCount64() - t0);
+}
