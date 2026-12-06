@@ -586,3 +586,98 @@ void sub_000973A0(void)
     sub_000973A0_gen();
 }
 #endif
+
+/* ── Quidditch World Cup: Quit and PC Settings in the game's own menus ──────────────────────────────────────────── */
+/* QWC's front end (Visual Science's FECK) runs compiled scripts: each screen's .ccd unpacks to a JBOF object (code,
+ * strings, exports, and imports of the natives by name), fixed up in memory by sub_000EC6A0(jbof, ...) as it loads.
+ * The scripts still carry the PC release's parts, switched off on the Xbox by General_GetPlatformType (sub_00161790,
+ * 2 here; the PC's is 1):
+ *  - Opening_MainMenu (JBOF hash 0x19F94BAD): OnInput opens the PC's "quit the game?" yes / no dialog on input 0x200
+ *    when the platform is 1; its Yes calls General_SetExitRequestFlag (sub_000E20A0). The platform test (code +0x1E4B,
+ *    "== 1") gets a 2, and the flag's native leaves to the desktop (quit_item).
+ *  - TeamTent_Options (0xA8F5B683): OnConstruct keeps the PC's Video row only when the platform is 1; elsewhere it
+ *    clears the row's flag 0x10, sets 4 and dims it (code +0x13B3..+0x141C), then does the same to the controller
+ *    configuration and subtitles rows. The test (+0x13AA "== 1", jump +0x13B0 to +0x155D) becomes "== 2, jump to
+ *    +0x141D": the Video row stays, the others go as before. OnMenuChoose has no case for the row (the Xbox build's
+ *    choices end at +0x2218: goto +0x22BC, return), so that default goes to the Video block's bytes, no longer run,
+ *    rewritten as: SendAudioEvent(5) (the choice sound), General_RequestExit(this, 0x7F, 0), goto +0x22BC. The
+ *    RequestExit native (sub_000E1830) opens the PC Settings page for exit 0x7F instead of leaving the screen.
+ * Every patch checks the bytes it replaces first (the disc's scripts), and leaves a script it does not know alone. */
+enum { kQwcMainMenu = 0x19F94BADu, kQwcOptions = 0xA8F5B683u, kQwcSettingsExit = 0x7F };
+
+static int bytes_are(uint32_t at, const uint8_t *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (MEM8(at + i) != b[i]) return 0;
+    return 1;
+}
+
+static void put_bytes(uint32_t at, const uint8_t *b, int n)
+{
+    for (int i = 0; i < n; i++) MEM8(at + i) = b[i];
+}
+
+static void qwc_patch_script(uint32_t j)
+{
+    if (MEM32(j) != 0x464F424Au || (MEM16(j + 0x56) & 1)) return;  /* "JBOF", not fixed up yet (offsets still) */
+    uint32_t code = j + MEM32(j + 0xC);
+    if (MEM32(j + 8) == kQwcMainMenu && app_QuitItem()) {
+        static const uint8_t test[] = {0x4A, 0x00, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0xCF, 0x1F};
+        if (bytes_are(code + 0x1E46, test, sizeof test)) {
+            MEM8(code + 0x1E4B) = 2;
+            fprintf(stderr, "[MENU] main menu: the PC's quit dialog (input 0x200)\n");
+        } else {
+            fprintf(stderr, "[MENU] Opening_MainMenu is not the disc's: no quit dialog\n");
+        }
+    } else if (MEM32(j + 8) == kQwcOptions && app_SettingsItem()) {
+        static const uint8_t test[] = {0x4A, 0x68, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x69, 0x00, 0x5D, 0x15,
+                                       0x00, 0x48, 0x03, 0xF6, 0x00, 0x00, 0x0D};
+        static const uint8_t def[] = {0x68, 0x00, 0x70, 0x22, 0x00, 0x48, 0x00, 0xBC, 0x22, 0x00, 0x79, 0x08, 0x05};
+        static const uint8_t cave[] = {
+            0x08, 0x05, 0x00, 0x00, 0x00, 0x0C, 0x48, 0xFF, 0xDB, 0x00, 0x00, 0x38,        /* SendAudioEvent(5) */
+            0x49, 0x00, 0x00, 0x1F, 0x0D, 0x05, kQwcSettingsExit, 0x00, 0x00, 0x00, 0x0B, /* this, 0x7F, */
+            0x05, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x48, 0xFF, 0xED, 0x00, 0x00, 0x38,        /* 0: RequestExit */
+            0x48, 0x00, 0xBC, 0x22, 0x00, 0x79,                                            /* goto return */
+        };
+        if (bytes_are(code + 0x13A5, test, sizeof test) && bytes_are(code + 0x2213, def, sizeof def)) {
+            MEM8(code + 0x13AA) = 2;
+            MEM16(code + 0x13B0) = 0x141D;
+            put_bytes(code + 0x13B3, cave, sizeof cave);
+            MEM16(code + 0x221A) = 0x13B3;
+            fprintf(stderr, "[MENU] options: the PC's Video row opens PC Settings\n");
+        } else {
+            fprintf(stderr, "[MENU] TeamTent_Options is not the disc's: no PC Settings row\n");
+        }
+    }
+}
+
+extern void sub_000EC6A0_gen(void);
+void sub_000EC6A0(void)  /* thiscall (this, jbof, size): a script object's fix-up as it loads */
+{
+    uint32_t j = MEM32(g_esp + 4);
+    if (j) qwc_patch_script(j);
+    sub_000EC6A0_gen();
+}
+
+extern void sub_000E20A0_gen(void);
+void sub_000E20A0(void)  /* General_SetExitRequestFlag(): the quit dialog's Yes */
+{
+    if (app_QuitItem()) {
+        fprintf(stderr, "[MENU] Quit to the desktop\n");
+        xbox_HalReturnToFirmware(2);  /* the dashboard's place: the process ends */
+    }
+    sub_000E20A0_gen();
+}
+
+extern void sub_000E1830_gen(void);
+void sub_000E1830(void)  /* General_RequestExit(layer, exit, flag), cdecl */
+{
+    if (MEM32(g_esp + 8) == kQwcSettingsExit) {
+        fprintf(stderr, "[MENU] PC Settings\n");
+        app_OpenSettingsPage(2);
+        g_eax = 0;
+        g_esp += 4;  /* ret */
+        return;
+    }
+    sub_000E1830_gen();
+}
