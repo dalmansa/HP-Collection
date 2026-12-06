@@ -1,6 +1,6 @@
 // games.cpp - the game table, barthes.ini, folder state, starting a game and the long jobs (games.h)
 // HP Collection: from the Barthes Launcher (MIT, LICENSE beside this file), changed for the collection: a fourth
-// game (Goblet of Fire), no release per game (the collection's own release carries all four), collection.ini, a SHA-1 check for the discs without a file list, the running game's
+// and a fifth game (Goblet of Fire, Quidditch World Cup), no release per game (the collection's own release carries them all), collection.ini, a SHA-1 check for the discs without a file list, the running game's
 // handle, messages in Spanish.
 #include "games.h"
 
@@ -35,6 +35,10 @@ const GameInfo kGames[] = {
     {"gof", "Goblet of Fire", "Harry Potter and the Goblet of Fire", nullptr, "2005",
      "", L"hppoa.exe", L"HPPOA_LAUNCHER", L"hppoa.toml", L"Local\\hppoa_game_running",
      "In progress", true, false, "PAL", 0.8f},
+    // Quidditch World Cup (2003): QWC-Recompiled, on GoF's base; its exe is still the template's hppoa.exe
+    {"qwc", "Quidditch World Cup", "Harry Potter: Quidditch World Cup", nullptr, "2003",
+     "", L"hppoa.exe", L"HPPOA_LAUNCHER", L"hppoa.toml", L"Local\\hppoa_game_running",
+     "In progress", true, false, "PAL", 0.12f},
 };
 
 // discs without a file list (gamecheck.c) are known by default.xbe's SHA-1 (each port's port/region/*.json)
@@ -42,6 +46,7 @@ const struct { const char *game, *sha1, *edition; } kXbes[] = {
     {"hp3", "51b09e01169fda86f2cb7e5ce45ee80a10268918", "USA"},
     {"hp3", "c8841e3c1d2d5ec20dbe286e5bec9bb5104b41f9", "PAL"},
     {"gof", "3d8940f0e4169c702e37aa2c2fcf40edfed80a32", "PAL"},
+    {"qwc", "94b26dee51f07805914195c3f6acca8a647bd72e", "PAL"},
 };
 
 std::string Sha1Hex(const void* data, size_t n) {

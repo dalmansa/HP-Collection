@@ -9,7 +9,7 @@
 //
 // collection.exe [--windowed] [--shot out.png [selected [welcome|update]]] [--identify image out.txt]
 //                [--releases out.txt]
-// collection.ini beside the exe: [hp1] [hp2] [hp3] [gof] (folder=, release_project=) and [collection].
+// collection.ini beside the exe: [hp1] [hp2] [hp3] [gof] [qwc] (folder=, release_project=) and [collection].
 
 #ifndef UNICODE
 #define UNICODE
@@ -77,17 +77,18 @@ void IniWrite(const wchar_t* sec, const wchar_t* key, const std::wstring& v) {
     WritePrivateProfileStringW(sec, key, v.c_str(), IniFile().c_str());
 }
 
-// the four volumes, in games.cpp's order (hp1, hp2, hp3, gof)
+// the volumes, in games.cpp's order (hp1, hp2, hp3, gof, qwc)
 std::vector<Game> LoadGames() {
-    static const Game defs[4] = {
+    static const Game defs[] = {
         {L"I", L"La Piedra Filosofal", L"Primer curso"},
         {L"II", L"La Cámara Secreta", L"Segundo curso"},
         {L"III", L"El Prisionero de Azkaban", L"Tercer curso"},
         {L"IV", L"El Cáliz de Fuego", L"Cuarto curso"},
+        {L"Q", L"Quidditch Copa del Mundo", L"Entre cursos"},
     };
     games_Load();
     games_RefreshAll();
-    return std::vector<Game>(defs, defs + std::min(4, games_Count()));
+    return std::vector<Game>(defs, defs + std::min(int(std::size(defs)), games_Count()));
 }
 
 // a game that Play can start: its build, its disc, and the disc is its own
@@ -464,8 +465,9 @@ void Draw(ID2D1RenderTarget* rt, Res& r, State& st, bool running) {
         rt->SetTransform(m);
     }
 
-    // the panel and its four volumes
-    const float px0 = 520, px1 = 1400, py0 = 320, rowh = 132, py1 = py0 + 40 + rowh * 4 + 20;
+    // the panel and its volumes: four rows' height whatever their number
+    const float rows = float(std::max<size_t>(4, st.games.size()));
+    const float px0 = 520, px1 = 1400, py0 = 320, rowh = 132.0f * 4 / rows, py1 = py0 + 40 + rowh * rows + 20;
     Frame(rt, r, px0, py0, px1, py1);
     const float cy = py0 + 40 + rowh * st.cursor;
     rt->FillRectangle(D2D1::RectF(px0 + 20, cy + 6, px1 - 20, cy + rowh - 6), (r.bar->SetStartPoint(D2D1::Point2F(px0 + 20, 0)),

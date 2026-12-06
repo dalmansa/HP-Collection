@@ -1,10 +1,10 @@
 #!/bin/bash
-# release.sh <version>: the collection's release, one version for everything. Builds the four games as their own
+# release.sh <version>: the collection's release, one version for everything. Builds the five games as their own
 # release scripts do (port/tools/package_release.sh: hardened, no game artwork, base shaders) and the collection,
 # and packs release/HP-Collection-windows-<edition>-<version>.zip (and its .sha256) for a GitHub release:
 #
 #   HP-Collection/collection.exe, README.txt, licenses/
-#   HP-Collection/games/<id>/<exe>, shadercache/, licenses/, README.txt, CHANGES.txt   (hp1 hp2 hp3 gof)
+#   HP-Collection/games/<id>/<exe>, shadercache/, licenses/, README.txt, CHANGES.txt   (hp1 hp2 hp3 gof qwc)
 #
 # Run in MSYS2 UCRT64. Each game needs its disc in <id>/game/ (default.xbe and the rest; a junction to a folder
 # elsewhere is fine): the recompiled code is generated from it, so releases are built on a PC with the discs.
@@ -13,8 +13,8 @@ set -euo pipefail
 v="${1:?usage: release.sh <version>}"
 root="$(cd "$(dirname "$0")" && pwd)"
 edition=PAL  # the discs the code is generated from; each port's regen.sh picks its region from default.xbe
-declare -A exe=([hp1]=hpps [hp2]=hpcos [hp3]=hppoa [gof]=hppoa)
-games=(hp1 hp2 hp3 gof)
+declare -A exe=([hp1]=hpps [hp2]=hpcos [hp3]=hppoa [gof]=hppoa [qwc]=hppoa)
+games=(hp1 hp2 hp3 gof qwc)
 
 for g in "${games[@]}"; do
     [ -f "$root/$g/game/default.xbe" ] || { echo "$g/game/default.xbe is missing: put the disc's files there" >&2; exit 1; }
