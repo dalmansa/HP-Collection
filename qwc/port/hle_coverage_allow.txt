@@ -1,0 +1,3 @@
+# check_hle_coverage.py allowlist: title-called D3D/DSOUND functions that may run the XDK's own body.
+# 0x<addr> <name>: <reason why running the original is right>
+0x0019EC3F CMcpxAPU scalar deleting destructor: reached only through the this-adjusting vtable thunk sub_0016AD53 (sub ecx, 8; jmp, a .text COMDAT); with the DirectSound HLE no CMcpxAPU exists. Same as GoF's 0x002B9760.
