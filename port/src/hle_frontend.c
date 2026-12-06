@@ -636,9 +636,7 @@ static void qwc_patch_script(uint32_t j)
         } else {
             fprintf(stderr, "[MENU] Opening_MainMenu is not the disc's: no quit dialog\n");
         }
-    } else if (MEM32(j + 8) == kQwcOptions && app_SettingsItem() && getenv("RECOMP_QWC_VIDEO_ROW")) {
-        /* off unless RECOMP_QWC_VIDEO_ROW is set: entering Options with it crashed in the interpreter (OnConstruct),
-         * under study with the [VM] trace below; F10 still opens PC Settings */
+    } else if (MEM32(j + 8) == kQwcOptions && app_SettingsItem()) {
         static const uint8_t test[] = {0x4A, 0x68, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x69, 0x00, 0x5D, 0x15,
                                        0x00, 0x48, 0x03, 0xF6, 0x00, 0x00, 0x0D};
         static const uint8_t def[] = {0x68, 0x00, 0x70, 0x22, 0x00, 0x48, 0x00, 0xBC, 0x22, 0x00, 0x79, 0x08, 0x05};
@@ -648,7 +646,14 @@ static void qwc_patch_script(uint32_t j)
             0x05, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x48, 0xFF, 0xED, 0x00, 0x00, 0x38,        /* 0: RequestExit */
             0x48, 0x00, 0xBC, 0x22, 0x00, 0x79,                                            /* goto return */
         };
-        if (bytes_are(code + 0x13A5, test, sizeof test) && bytes_are(code + 0x2213, def, sizeof def)) {
+        /* the loader adds the code's address to every operand that the relocation table (+0x2C: {offset, 4}
+         * entries, +0x30 bytes) lists: the string operand at +0x13B4 that the cave replaces is listed, and the
+         * cave's own label operand (+0x13D7) must be, so that entry moves there */
+        uint32_t rel = 0, tab = j + MEM32(j + 0x2C), n = MEM32(j + 0x30) / 8;
+        for (uint32_t i = 0; i < n && n < 0x10000; i++)
+            if (MEM32(tab + i * 8) == 0x13B4 && MEM32(tab + i * 8 + 4) == 4) rel = tab + i * 8;
+        if (rel && bytes_are(code + 0x13A5, test, sizeof test) && bytes_are(code + 0x2213, def, sizeof def)) {
+            MEM32(rel) = 0x13D7;
             MEM8(code + 0x13AA) = 2;
             MEM16(code + 0x13B0) = 0x141D;
             put_bytes(code + 0x13B3, cave, sizeof cave);
