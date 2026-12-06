@@ -70,6 +70,9 @@ struct Settings {
     uint32_t aniso = 0;                // RECOMP_ANISO, 0 as the game asks
     uint32_t msaa = 0;                 // RECOMP_MSAA samples, 0 off
     bool smaa = false;                 // RECOMP_SMAA, over the finished frame; combines with msaa
+    // xboxrecomp (QWC): the game's depth of field pass, off by default: on some screens (the main menu, cutscenes
+    // focused far away) it blurs the whole picture here, which the console does not (docs/bringup.md)
+    bool depth_of_field = false;
     uint32_t shadow_resolution = 512;  // SCDA's shadow-map path; this title has none
     // SCDA's shader model 3 effects, kept off for this title (no setting)
     uint32_t shader_model = 1;

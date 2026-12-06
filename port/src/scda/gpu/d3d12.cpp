@@ -2913,6 +2913,10 @@ bool D3D12Backend::BindStageTexturesAndTargets(const State& s, DrawTextures& sta
     draw_rt_ = bound_rt_;
     draw_ds_ = bound_ds_;
     for (int i = 0; i < 4; i++) stages.res[i] = BindTexture(s, i, stages);
+    // xboxrecomp: a draw that reads the depth buffer's bytes is the depth of field pass (QWC), left out unless asked for
+    if (!app::Get().depth_of_field)
+        for (int i = 0; i < 4; i++)
+            if (stages.info[i].flags & kTexDepthBytes) return false;
     // textures may have recorded copies that unbound the targets
     return BindTargets(s);
 }

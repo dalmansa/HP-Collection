@@ -1417,6 +1417,16 @@ HLE(0018B440, 1) {
         LOG_FIRST(8, "d3d: SetPixelShader with unknown handle %08X", A(0));
         return 0;
     }
+    // the XDK reads the definition through the object's pointer (+8) on every call, so a title that edits it after
+    // CreatePixelShader (or points it elsewhere) gets the edit; take it again when it differs from the copy
+    if (uint32_t def = R32(A(0) + 8)) {
+        if (std::memcmp(HostPtr(def), it->second->def, sizeof(it->second->def)) != 0) {
+            LOG_FIRST(8, "d3d: pixel shader %08X definition changed since it was created (at %08X)", A(0), def);
+            auto ps = std::make_shared<gpu::PixelShader>(*it->second);
+            std::memcpy(ps->def, HostPtr(def), sizeof(ps->def));
+            it->second = ps;
+        }
+    }
     g_state.ps = it->second;
     // the definition loads the combiner state like the XDK pushes it
     const uint32_t* d = it->second->def;
@@ -1448,6 +1458,17 @@ HLE(0018B640, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t reg = A(0), src = A(1), n = A(2);
     for (uint32_t i = 0; i < n && reg + i < 16; i++) std::memcpy(g_state.psc[reg + i].data(), HostPtr(src + i * 16), 16);
+    // xboxrecomp (QWC bring-up): each distinct constant a title sets, once, to see what the depth of field asks for
+    {
+        static std::map<std::tuple<uint32_t, uint32_t, uint32_t>, int> seen;
+        for (uint32_t i = 0; i < n && reg + i < 16 && seen.size() < 96; i++) {
+            const auto& v = g_state.psc[reg + i];
+            uint32_t packed = gpu::PackColor(v);
+            if (seen.emplace(std::make_tuple(g_state.ps ? g_state.ps->handle : 0u, reg + i, packed), 1).second)
+                std::fprintf(stderr, "[D3D] SetPixelShaderConstant ps %08X c%u = %.3f %.3f %.3f %.3f from %08X\n",
+                             g_state.ps ? g_state.ps->handle : 0u, reg + i, v[0], v[1], v[2], v[3], R32(g_esp));
+        }
+    }
     gpu::ApplyPixelConstants(g_state, reg, n);
     return 0;
 }

@@ -19,7 +19,7 @@ namespace {
 
 // a row's setting
 enum Id {
-    kDisplayMode, kResolution, kAspect, kFps, kVsync, kInternal, kRenderScale, kMaxHeight, kMsaa, kSmaa, kAniso,
+    kDisplayMode, kResolution, kAspect, kFps, kVsync, kInternal, kRenderScale, kMaxHeight, kMsaa, kSmaa, kAniso, kDof,
     kBrightness, kContrast, kFpsCounter, kSpeakers, kLanguage, kKbm, kMouseSensitivity,
     kMouseInvertY, kMoveMode, kPaceSneak, kPaceWalk, kController, kBackgroundPad, kDeadzoneLeft, kSensitivityLeft,
     kDeadzoneRight, kCameraSpeed, kInvertX, kInvertY, kSneakPad, kVibration, kVibrationStrength, kCutsceneSkip, kIntroSkip,
@@ -86,6 +86,7 @@ const Def kDefs[kIds] = {
     /* kMsaa */ List(&S::msaa, kMsaa_, kMsaaNames),
     /* kSmaa */ Flag(&S::smaa),
     /* kAniso */ List(&S::aniso, kAniso_, kAnisoNames),
+    /* kDof */ Flag(&S::depth_of_field),
     /* kBrightness */ Range(&S::brightness, 0, 100, 5),
     /* kContrast */ Range(&S::contrast, 0, 100, 5),
     /* kFpsCounter */ Flag(&S::fps_counter),
@@ -140,6 +141,7 @@ const Row kGraphicsRows[] = {
     Val(kMsaa, "MSAA", true),
     Val(kSmaa, "SMAA", true),
     Val(kAniso, "Anisotropic filtering", true),
+    Val(kDof, "Depth of field", true),
     Head("Picture"),
     Val(kBrightness, "Brightness", true),
     Val(kContrast, "Contrast"),

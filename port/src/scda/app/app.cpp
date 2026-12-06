@@ -58,6 +58,8 @@ const Entry kEntries[] = {
     {"msaa", "RECOMP_MSAA", Kind::U32, FIELD(msaa), 0, 8, "multisample anti-aliasing: 0 off, 2, 4 or 8 samples"},
     {"smaa", "RECOMP_SMAA", Kind::Bool, FIELD(smaa), 0, 0,
      "SMAA anti-aliasing over the finished frame; combines with msaa"},
+    {"depth_of_field", "RECOMP_DEPTH_OF_FIELD", Kind::Bool, FIELD(depth_of_field), 0, 0,
+     "the game's depth of field blur; off by default, on some screens it blurs the whole picture"},
     {"anisotropic_filtering", "RECOMP_ANISO", Kind::U32, FIELD(aniso), 0, 16, "0 as the game asks, 2, 4, 8 or 16"},
     {"brightness", nullptr, Kind::U32, FIELD(brightness), 0, 100, "0 to 100, 50 leaves the picture alone"},
     {"contrast", nullptr, Kind::U32, FIELD(contrast), 0, 100, nullptr},

@@ -685,3 +685,14 @@ Background runs (window off-screen, no focus; `poa_newgame.pad` + Start at 135 s
 w169 (1280x720, 16:9) and w43 (1024x768, 4:3): `[PAGE] PC Settings opened` / `closed`, the hint under the pause
 menu, the page centred in the 4:3 menu area, Right stepped Frame rate 60 -> 120, B closed it and the pause menu
 stayed on Resume Game (no press leaked into APT).
+
+## Quidditch World Cup: depth of field
+
+The menus and cutscenes draw a depth of field pass (pixel shader created at 0x18B3F0, drawn from 0x117D18): a
+360x240 blurred copy of the scene blended over it, its alpha worked out in the combiners from the depth buffer read as
+an A8R8G8B8 texture (kTexDepthBytes in the renderer) and constants set by sub_00117BD0 from the focus depths
+(sub_00117B80, sub_00117A30, sub_001179B0). The team select screen comes out as on the console (the unselected
+player blurred). When the game focuses far away (the main menu's camera has no near focus, its sub_000A9700 writes
+-1; some cutscenes) the window's lower bound is negative, its high byte packs as 0xFF and every pixel blends the
+blurred copy fully; the console does not show that, and the difference has not been found (the title's functions match
+the disc). The pass is left out unless `depth_of_field = true`.
