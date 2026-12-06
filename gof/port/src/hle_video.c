@@ -253,3 +253,23 @@ void sub_00048870(void)
     }
     sub_00048870_gen();
 }
+
+/* xboxrecomp: Goblet of Fire's movies (the logos at boot) stay 4:3 in 16:9. The main loop (sub_00040E20, through
+ * sub_000643C0) steps the movie player sub_00067FB0 (this = [0x0037AD14]) once a frame: a movie is showing while its
+ * stream at +4 is set and that stream's byte +0x49 is 1, and the player then waits for the movie's next frame
+ * (sub_0006BEF0) and draws it over the screen (sub_0006BD20). Meanwhile frames are presented with side bars
+ * (hppoa_Frame43). */
+extern void hppoa_Frame43(int on); /* scda/xdk/hle_d3d8.cpp */
+extern void sub_00067FB0_gen(void);
+void sub_00067FB0(void)
+{
+    static int showing;
+    uint32_t s = g_ecx ? MEM32(g_ecx + 4) : 0;
+    int now = s && MEM8(s + 0x49) == 1;
+    if (now != showing) {
+        hppoa_Frame43(now);
+        showing = now;
+        fprintf(stderr, "[MOVIE] %s\n", now ? "playing: 4:3" : "done");
+    }
+    sub_00067FB0_gen();
+}
