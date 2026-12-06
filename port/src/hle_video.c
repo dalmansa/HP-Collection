@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 /* the register names (eax, esp, ...) the runtime macros expand to */
 #define RECOMP_GENERATED_CODE
@@ -210,6 +211,48 @@ void sub_001A7450(void)
     }
 }
 #endif
+
+/* xboxrecomp: true 16:9 (Hor+) for Quidditch World Cup. Its renderer's per-frame setup sub_000AD960 (this = renderer,
+ * from sub_000AE720) picks the screen aspect at renderer+0x18: 4/3 (0x3FAAAAAB), or 16/9 (0x3FE38E39) when its view
+ * layout (renderer+0x2D04) asks for it. It hands that aspect to each camera through sub_000A4F20 (camera+0x1A0), then
+ * a field of view: sub_000A4EE0 takes the vertical one (camera+0x19C, the horizontal half angle at +0x198 derived as
+ * atan(tan(v/2) * aspect)), sub_000A4EA0 the horizontal one (+0x198, the vertical derived as atan(tan(h/2) / aspect)).
+ * In 16:9, while the setup runs with the 4/3 aspect, the aspect it hands out is 4/3 wider; a horizontal field of view
+ * widens to match (tan of the half angle 4/3 larger), so either way the vertical view stays and the sides open up, and
+ * the culling (+0x198) follows. The frame is shown 16:9 wide. */
+static uint32_t s_ws_renderer;  /* the renderer while sub_000AD960 runs */
+
+static int ws_active(void)
+{
+    if (!s_ws_renderer || !hppoa_Widescreen()) return 0;
+    float a = MEMF(s_ws_renderer + 0x18);
+    return a > 1.33f && a < 1.34f;  /* the setup's own 4/3 (its 16:9 layout is left alone) */
+}
+
+extern void sub_000AD960_gen(void);
+void sub_000AD960(void)
+{
+    s_ws_renderer = g_ecx;
+    sub_000AD960_gen();
+    s_ws_renderer = 0;
+}
+
+extern void sub_000A4F20_gen(void);
+void sub_000A4F20(void)
+{
+    if (ws_active()) MEMF(g_esp + 4) *= 4.0f / 3.0f;  /* thiscall (this = camera, aspect) */
+    sub_000A4F20_gen();
+}
+
+extern void sub_000A4EA0_gen(void);
+void sub_000A4EA0(void)
+{
+    if (ws_active()) {  /* thiscall (this = camera, horizontal field of view in radians) */
+        float h = MEMF(g_esp + 4);
+        MEMF(g_esp + 4) = 2.0f * atanf(tanf(h * 0.5f) * (4.0f / 3.0f));
+    }
+    sub_000A4EA0_gen();
+}
 
 #if 0  /* GoF only: widescreen camera and frame-rate hooks; QWC equivalents not found yet */
 /* xboxrecomp: true 16:9 (Hor+) for Goblet of Fire. Its camera (the object at +0x140 of the scene's renderer) keeps a
