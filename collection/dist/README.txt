@@ -1,8 +1,8 @@
 Harry Potter: La Colección
 ==========================
 
-Un solo programa para los cuatro Harry Potter de Xbox recompilados para PC (Barthes Recompiled): La Piedra
-Filosofal, La Cámara Secreta, El Prisionero de Azkaban y El Cáliz de Fuego. Cada juego se abre dentro de la misma
+Un solo programa para los Harry Potter de Xbox recompilados para PC (Barthes Recompiled): La Piedra
+Filosofal, La Cámara Secreta, El Prisionero de Azkaban, El Cáliz de Fuego y Quidditch Copa del Mundo. Cada juego se abre dentro de la misma
 ventana, y al salir de él vuelves al menú.
 
 Necesitas tus propios discos. Aquí no hay nada de los juegos.
@@ -43,7 +43,7 @@ ejemplo con el Barthes Launcher), pon su carpeta en collection.ini:
 Actualizaciones
 ---------------
 Hay una sola versión para todo. Al abrirse, la colección mira en GitHub si hay una nueva; si la hay, te lo pregunta
-y se actualiza entera, los cuatro juegos incluidos. Nunca se tocan tus discos, partidas ni ajustes.
+y se actualiza entera, todos los juegos incluidos. Nunca se tocan tus discos, partidas ni ajustes.
 
 Un juego de otra carpeta (folder=) solo se abre dentro de la ventana de la colección si su versión incluye la
 "ventana hija" (RECOMP_EMBED_HWND); si no, se abre en su propia ventana y al cerrarla vuelves igualmente al menú.
