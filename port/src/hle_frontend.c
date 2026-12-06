@@ -619,34 +619,54 @@ static void put_bytes(uint32_t at, const uint8_t *b, int n)
 }
 
 /* The row's words: FE text is looked up by the row's name hash in the language's string bank (language/<LANG>.ccd,
- * unpacked: {1, 1, 0x3F7702B5, the language's hash, 0xA4D61674, count, 0}, then count {hash, offset} entries, each
- * offset (from the bank + 2) leading to {u16 length, UTF-16 text, 0}). The Video row's entry (0xFB1E6A5A) is pointed
- * at words of the port's own, in a buffer of its own: "Ajustes de PC" in the Spanish bank, "PC Settings" in the
- * others. The banks are found by their header in RAM each time Options loads (a language change loads another). */
+ * unpacked: {1, 1, 0x3F7702B5, the language's hash, 0xA4D61674, count, 0}, then count {hash, offset} entries; the
+ * bank + offset holds {2 bytes, u16 length, UTF-16 text, 0}). The bank is loaded again with each screen's strings,
+ * after its script is fixed up, so this runs as Options' script runs (sub_000ED490 below): the Video row's entry
+ * (0xFB1E6A5A) is pointed at words of the port's own, "Ajustes de PC" in the Spanish bank, "PC Settings" in the
+ * others, and the screen's text references already made (pointers to the old words) move to them too. */
+static uint32_t s_bank, s_bank_scanned;
+
+static int bank_at(uint32_t s)
+{
+    return MEM32(s) == 0x00010001u && MEM32(s + 4) == 0x3F7702B5u && MEM32(s + 12) == 0xA4D61674u;
+}
+
 static void qwc_label_rows(void)
 {
     static uint32_t buf_es, buf_en;
     static const char es[] = "Ajustes de PC", en[] = "PC Settings";
     if (!buf_es) {
-        buf_es = xbox_HeapAlloc(64, 16), buf_en = xbox_HeapAlloc(64, 16);
-        if (!buf_es || !buf_en) { buf_es = 0; return; }
+        uint32_t e = xbox_HeapAlloc(64, 16), n = xbox_HeapAlloc(64, 16);
+        if (!e || !n) return;
         for (int k = 0; k < 2; k++) {
-            uint32_t b = k ? buf_en : buf_es, n = (uint32_t)strlen(k ? en : es);
-            MEM16(b) = (uint16_t)n;
-            for (uint32_t i = 0; i <= n; i++) MEM16(b + 2 + i * 2) = (uint8_t)(k ? en : es)[i];
+            uint32_t b = k ? n : e, len = (uint32_t)strlen(k ? en : es);
+            MEM16(b) = 0, MEM16(b + 2) = (uint16_t)len;
+            for (uint32_t i = 0; i <= len; i++) MEM16(b + 4 + i * 2) = (uint8_t)(k ? en : es)[i];
         }
+        buf_es = e, buf_en = n;
     }
-    for (uint32_t s = 0x80000000u; s < 0x84000000u; s += 4) {
-        if (MEM32(s) != 0x00010001u || MEM32(s + 4) != 0x3F7702B5u || MEM32(s + 12) != 0xA4D61674u) continue;
-        uint32_t n = MEM32(s + 16), b = MEM32(s + 8) == 0x66C913D6u ? buf_es : buf_en;
-        for (uint32_t i = 0; i < n && n < 0x10000; i++) {
-            uint32_t e = s + 0x18 + i * 8;
-            if (MEM32(e) != 0xFB1E6A5Au) continue;
-            MEM32(e + 4) = MEM32(e + 4) >= 0x80000000u ? b : b - (s + 2);  /* an offset, or a pointer if made one */
-            fprintf(stderr, "[MENU] options: the Video row reads \"%s\" (bank %08X)\n", b == buf_es ? es : en, s);
-        }
+    if (!s_bank || !bank_at(s_bank)) {
+        if (s_bank_scanned) return;  /* one search for each load of Options */
+        s_bank = 0, s_bank_scanned = 1;
+        for (uint32_t s = 0x80000000u; s < 0x84000000u && !s_bank; s += 4)
+            if (bank_at(s)) s_bank = s;
+        if (!s_bank) return;
+    }
+    uint32_t s = s_bank, n = MEM32(s + 16), b = MEM32(s + 8) == 0x66C913D6u ? buf_es : buf_en;
+    for (uint32_t i = 0; i < n && n < 0x10000; i++) {
+        uint32_t e = s + 0x18 + i * 8;
+        if (MEM32(e) != 0xFB1E6A5Au || MEM32(e + 4) == b - s) continue;
+        uint32_t old = s + MEM32(e + 4);
+        MEM32(e + 4) = b - s;
+        int moved = 0;
+        for (uint32_t w = 0x80000000u; w < 0x84000000u; w += 4)
+            if (MEM32(w) == old) MEM32(w) = b, moved++;
+        fprintf(stderr, "[MENU] options: the Video row reads \"%s\" (bank %08X, %d references moved)\n",
+                b == buf_es ? es : en, s, moved);
     }
 }
+
+static uint32_t s_opt_code, s_opt_size;  /* TeamTent_Options' code, while it is loaded */
 
 static void qwc_patch_script(uint32_t j)
 {
@@ -674,7 +694,7 @@ static void qwc_patch_script(uint32_t j)
             MEM8(code + 0x13AA) = 2;
             MEM16(code + 0x13B0) = 0x141D;
             MEM8(code + 0x2230) = kQwcSettingsExit;
-            qwc_label_rows();
+            s_opt_code = code, s_opt_size = MEM32(j + 0x10), s_bank_scanned = 0;
             fprintf(stderr, "[MENU] options: the PC's Video row opens PC Settings\n");
         } else {
             fprintf(stderr, "[MENU] TeamTent_Options is not the disc's: no PC Settings row\n");
@@ -713,6 +733,10 @@ void sub_000E1830(void)  /* General_RequestExit(layer, exit, flag), cdecl */
     sub_000E1830_gen();
 }
 
-/* diagnostic: the script interpreter (thiscall: object, code pointer) entering TeamTent_Options' functions, the first
- * 400 times after the screen loads (code offsets: OnConstruct is +0xF9E, OnHighlightMenu +0x1A93, OnMenuChoose
- * +0x20DD); for the crash on entering the screen with the PC Settings row */
+/* the script interpreter: while Options runs, its row's words (qwc_label_rows) */
+extern void sub_000ED490_gen(void);
+void sub_000ED490(void)  /* the script interpreter, thiscall (this, object, code) */
+{
+    if (s_opt_code && MEM32(g_esp + 8) - s_opt_code < s_opt_size) qwc_label_rows();
+    sub_000ED490_gen();
+}
