@@ -617,15 +617,21 @@ static void put_bytes(uint32_t at, const uint8_t *b, int n)
     for (int i = 0; i < n; i++) MEM8(at + i) = b[i];
 }
 
+static uint32_t s_opt_code, s_opt_size, s_opt_trace;  /* TeamTent_Options' code, for the [VM] trace below */
+
 static void qwc_patch_script(uint32_t j)
 {
     if (MEM32(j) != 0x464F424Au || (MEM16(j + 0x56) & 1)) return;  /* "JBOF", not fixed up yet (offsets still) */
     uint32_t code = j + MEM32(j + 0xC);
     if (MEM32(j + 8) == kQwcMainMenu && app_QuitItem()) {
         static const uint8_t test[] = {0x4A, 0x00, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0xCF, 0x1F};
-        if (bytes_are(code + 0x1E46, test, sizeof test)) {
+        static const uint8_t key[] = {0x49, 0x10, 0x00, 0x1E, 0x08, 0x00, 0x02, 0x00, 0x00, 0x78};
+        if (bytes_are(code + 0x1E46, test, sizeof test) && bytes_are(code + 0x1EAA, key, sizeof key)) {
             MEM8(code + 0x1E4B) = 2;
-            fprintf(stderr, "[MENU] main menu: the PC's quit dialog (input 0x200)\n");
+            /* the PC's Escape is input 0x200, Start on the pad (pad button 8, which also ends the pause:
+             * 0x000162F7); the pad's Back is 0x100 (button 9, sub_000E5510), unused by this screen */
+            MEM32(code + 0x1EAF) = 0x100;
+            fprintf(stderr, "[MENU] main menu: the PC's quit dialog (Back, input 0x100)\n");
         } else {
             fprintf(stderr, "[MENU] Opening_MainMenu is not the disc's: no quit dialog\n");
         }
@@ -643,6 +649,7 @@ static void qwc_patch_script(uint32_t j)
             MEM8(code + 0x13AA) = 2;
             MEM16(code + 0x13B0) = 0x141D;
             put_bytes(code + 0x13B3, cave, sizeof cave);
+            s_opt_code = code, s_opt_size = MEM32(j + 0x10), s_opt_trace = 0;
             MEM16(code + 0x221A) = 0x13B3;
             fprintf(stderr, "[MENU] options: the PC's Video row opens PC Settings\n");
         } else {
@@ -680,4 +687,20 @@ void sub_000E1830(void)  /* General_RequestExit(layer, exit, flag), cdecl */
         return;
     }
     sub_000E1830_gen();
+}
+
+/* diagnostic: the script interpreter (thiscall: object, code pointer) entering TeamTent_Options' functions, the first
+ * 400 times after the screen loads (code offsets: OnConstruct is +0xF9E, OnHighlightMenu +0x1A93, OnMenuChoose
+ * +0x20DD); for the crash on entering the screen with the PC Settings row */
+extern void sub_000ED490_gen(void);
+void sub_000ED490(void)
+{
+    uint32_t pc = MEM32(g_esp + 8), off = pc - s_opt_code;
+    int mine = s_opt_code && off < s_opt_size && s_opt_trace < 400;
+    if (mine) {
+        s_opt_trace++;
+        fprintf(stderr, "[VM] options +0x%X in\n", off);
+    }
+    sub_000ED490_gen();
+    if (mine) fprintf(stderr, "[VM] options +0x%X out\n", off);
 }

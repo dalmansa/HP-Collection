@@ -298,3 +298,29 @@ void sub_00048870(void)
     sub_00048870_gen();
 }
 #endif
+
+/* xboxrecomp: frame rates above 60 for Quidditch World Cup. Its main loop step sub_00137D50 (this = the loop object)
+ * reads a ms clock (sub_00137710: sub_00120310, the CPU counter / 733000) and runs three timers set by sub_001380F0
+ * through sub_001377C0 (int64 next at +0, period in ms at +0x10 = seconds * 1001 + 0.293, seconds at +0x18): +0x20 at
+ * 1/24 s, +0x40 at 1/48 s (the game logic, one step a pass at most) and +0x60, the frame, at 1/[0x365E10] (1 / 60
+ * or 1 / 50): 16 ms, so 62.5 fps whatever the HLE's pacing. With fps_limit above 60 the frame period becomes
+ * 1000 / fps_limit ms (1 ms when unlocked) before each pass, and the game's own comes back at 60 or less; the Swap
+ * HLE still paces each frame. */
+extern void sub_00137D50_gen(void);
+void sub_00137D50(void)
+{
+    static uint32_t game_ms, game_s, active;
+    uint32_t t = g_ecx + 0x60, fps = app_FpsLimit();
+    if (fps > 60) {
+        uint32_t ms = fps >= 1000 ? 1 : 1000 / fps;
+        float s = (float)ms / 1000.0f;
+        if (!active || MEM32(t + 0x10) != ms) game_ms = MEM32(t + 0x10), game_s = MEM32(t + 0x18);  /* the game's */
+        MEM32(t + 0x10) = ms, MEM32(t + 0x14) = 0;
+        MEMF(t + 0x18) = s;
+        active = 1;
+    } else if (active) {
+        MEM32(t + 0x10) = game_ms, MEM32(t + 0x14) = 0, MEM32(t + 0x18) = game_s;
+        active = 0;
+    }
+    sub_00137D50_gen();
+}
