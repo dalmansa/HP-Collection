@@ -754,6 +754,10 @@ extern "C" void hppoa_RequestCapture(void) { gpu::g_capture = true; }
 
 // xboxrecomp: the run is 16:9 (hle_video.c widens the 4:3 cameras)
 extern "C" int hppoa_Widescreen(void) { return app::BootAspect() == app::AspectMode::Wide; }
+// xboxrecomp: a title's movies (intro logos), shown 4:3 with side bars in 16:9 whatever the title draws: the title's
+// movie player (hle_video.c) holds this above 0 while one plays, and Swap passes it on as the frame's pillarbox flag
+static std::atomic<int> g_frame43{0};
+extern "C" void hppoa_Frame43(int on) { g_frame43 += on ? 1 : -1; }
 
 // A movie frame went up (hle_video.c's UpdateOverlay). The NV2A scans the overlay out by itself, so a title playing
 // an XMV need not Swap; when it has not swapped lately, present the last frame for the overlay to be drawn over.
@@ -873,10 +877,10 @@ HLE(00297DF0, 1) {
     }
     if (g_copy_swap) {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
-        if (g_backend) g_backend->Present(SurfaceOf(g_buffers[show_front ? 0 : 1]), false);
+        if (g_backend) g_backend->Present(SurfaceOf(g_buffers[show_front ? 0 : 1]), g_frame43 > 0);
     } else {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
-        if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]), false);
+        if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]), g_frame43 > 0);
         // like the XDK, the surfaces stay put and their memory rotates: titles keep back buffer pointers
         uint32_t last = g_buffers[g_buffer_count - 1], data = R32(last + 4), lk = R32(last + 8);
         for (uint32_t i = g_buffer_count - 1; i > 0; i--) {
