@@ -593,7 +593,7 @@ void sub_000973A0(void)
  * The scripts still carry the PC release's parts, switched off on the Xbox by General_GetPlatformType (sub_00161790,
  * 2 here; the PC's is 1):
  *  - Opening_MainMenu (JBOF hash 0x19F94BAD): OnInput opens the PC's "quit the game?" yes / no dialog on input 0x200
- *    when the platform is 1; its Yes calls General_SetExitRequestFlag (sub_000E20A0). The platform test (code +0x1E4B,
+ *    when the platform is 1; its Yes (OnQuitSelect, also gated: +0x18A6) calls General_SetExitRequestFlag (sub_000E20A0). The platform test (code +0x1E4B,
  *    "== 1") gets a 2, and the flag's native leaves to the desktop (quit_item).
  *  - TeamTent_Options (0xA8F5B683): OnConstruct keeps the PC's Video row only when the platform is 1; elsewhere it
  *    clears the row's flag 0x10, sets 4 and dims it (code +0x13B3..+0x141C), then does the same to the controller
@@ -625,13 +625,14 @@ static void qwc_patch_script(uint32_t j)
     uint32_t code = j + MEM32(j + 0xC);
     if (MEM32(j + 8) == kQwcMainMenu && app_QuitItem()) {
         static const uint8_t test[] = {0x4A, 0x00, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0xCF, 0x1F};
-        static const uint8_t key[] = {0x49, 0x10, 0x00, 0x1E, 0x08, 0x00, 0x02, 0x00, 0x00, 0x78};
-        if (bytes_are(code + 0x1E46, test, sizeof test) && bytes_are(code + 0x1EAA, key, sizeof key)) {
+        /* OnQuitSelect (+0x1892), the dialog's choice: it returns at once unless the platform is 1 */
+        static const uint8_t pick[] = {0x4A, 0x00, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0x0F, 0x19};
+        if (bytes_are(code + 0x1E46, test, sizeof test) && bytes_are(code + 0x18A1, pick, sizeof pick)) {
+            /* the PC's Escape is input 0x200: Start on the pad (pad button 8, which also ends the pause:
+             * 0x000162F7) */
             MEM8(code + 0x1E4B) = 2;
-            /* the PC's Escape is input 0x200, Start on the pad (pad button 8, which also ends the pause:
-             * 0x000162F7); the pad's Back is 0x100 (button 9, sub_000E5510), unused by this screen */
-            MEM32(code + 0x1EAF) = 0x100;
-            fprintf(stderr, "[MENU] main menu: the PC's quit dialog (Back, input 0x100)\n");
+            MEM8(code + 0x18A6) = 2;
+            fprintf(stderr, "[MENU] main menu: the PC's quit dialog (Start, input 0x200)\n");
         } else {
             fprintf(stderr, "[MENU] Opening_MainMenu is not the disc's: no quit dialog\n");
         }
