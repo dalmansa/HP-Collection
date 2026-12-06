@@ -598,10 +598,11 @@ void sub_000973A0(void)
  *  - TeamTent_Options (0xA8F5B683): OnConstruct keeps the PC's Video row only when the platform is 1; elsewhere it
  *    clears the row's flag 0x10, sets 4 and dims it (code +0x13B3..+0x141C), then does the same to the controller
  *    configuration and subtitles rows. The test (+0x13AA "== 1", jump +0x13B0 to +0x155D) becomes "== 2, jump to
- *    +0x141D": the Video row stays, the others go as before. OnMenuChoose has no case for the row (the Xbox build's
- *    choices end at +0x2218: goto +0x22BC, return), so that default goes to the Video block's bytes, no longer run,
- *    rewritten as: SendAudioEvent(5) (the choice sound), General_RequestExit(this, 0x7F, 0), goto +0x22BC. The
- *    RequestExit native (sub_000E1830) opens the PC Settings page for exit 0x7F instead of leaving the screen.
+ *    +0x141D": the Video row stays, the others go as before. OnMenuChoose's case for the row (+0x221E, by its hash
+ *    0xFB1E6A5A) asks General_RequestExit for exit 1, the PC's video screen, which does nothing on the Xbox build: it
+ *    asks for 0x7F instead (+0x2230), and the RequestExit native (sub_000E1830) opens the PC Settings page for 0x7F
+ *    instead of leaving the screen. The row is renamed in the string bank (qwc_label_rows). The script's operands
+ *    that its relocation table (+0x2C) lists are left where they are: the loader adds the code's address to them.
  * Every patch checks the bytes it replaces first (the disc's scripts), and leaves a script it does not know alone. */
 enum { kQwcMainMenu = 0x19F94BADu, kQwcOptions = 0xA8F5B683u, kQwcSettingsExit = 0x7F };
 
@@ -617,7 +618,55 @@ static void put_bytes(uint32_t at, const uint8_t *b, int n)
     for (int i = 0; i < n; i++) MEM8(at + i) = b[i];
 }
 
-static uint32_t s_opt_code, s_opt_size, s_opt_trace;  /* TeamTent_Options' code, for the [VM] trace below */
+/* The row's words: FE text is looked up by the row's name hash in the language's string bank (language/<LANG>.ccd,
+ * unpacked: {1, 1, 0x3F7702B5, the language's hash, 0xA4D61674, count, 0}, then count {hash, offset} entries; the
+ * bank + offset holds {2 bytes, u16 length, UTF-16 text, 0}). The bank is loaded again with each screen's strings,
+ * after its script is fixed up, so this runs as Options' script runs (sub_000ED490 below): the Video row's entry
+ * (0xFB1E6A5A) is pointed at words of the port's own, "Ajustes de PC" in the Spanish bank, "PC Settings" in the
+ * others, and the screen's text references already made (pointers to the old words) move to them too. */
+static uint32_t s_bank, s_bank_scanned;
+
+static int bank_at(uint32_t s)
+{
+    return MEM32(s) == 0x00010001u && MEM32(s + 4) == 0x3F7702B5u && MEM32(s + 12) == 0xA4D61674u;
+}
+
+static void qwc_label_rows(void)
+{
+    static uint32_t buf_es, buf_en;
+    static const char es[] = "Ajustes de PC", en[] = "PC Settings";
+    if (!buf_es) {
+        uint32_t e = xbox_HeapAlloc(64, 16), n = xbox_HeapAlloc(64, 16);
+        if (!e || !n) return;
+        for (int k = 0; k < 2; k++) {
+            uint32_t b = k ? n : e, len = (uint32_t)strlen(k ? en : es);
+            MEM16(b) = 0, MEM16(b + 2) = (uint16_t)len;
+            for (uint32_t i = 0; i <= len; i++) MEM16(b + 4 + i * 2) = (uint8_t)(k ? en : es)[i];
+        }
+        buf_es = e, buf_en = n;
+    }
+    if (!s_bank || !bank_at(s_bank)) {
+        if (s_bank_scanned) return;  /* one search for each load of Options */
+        s_bank = 0, s_bank_scanned = 1;
+        for (uint32_t s = 0x80000000u; s < 0x84000000u && !s_bank; s += 4)
+            if (bank_at(s)) s_bank = s;
+        if (!s_bank) return;
+    }
+    uint32_t s = s_bank, n = MEM32(s + 16), b = MEM32(s + 8) == 0x66C913D6u ? buf_es : buf_en;
+    for (uint32_t i = 0; i < n && n < 0x10000; i++) {
+        uint32_t e = s + 0x18 + i * 8;
+        if (MEM32(e) != 0xFB1E6A5Au || MEM32(e + 4) == b - s) continue;
+        uint32_t old = s + MEM32(e + 4);
+        MEM32(e + 4) = b - s;
+        int moved = 0;
+        for (uint32_t w = 0x80000000u; w < 0x84000000u; w += 4)
+            if (MEM32(w) == old) MEM32(w) = b, moved++;
+        fprintf(stderr, "[MENU] options: the Video row reads \"%s\" (bank %08X, %d references moved)\n",
+                b == buf_es ? es : en, s, moved);
+    }
+}
+
+static uint32_t s_opt_code, s_opt_size;  /* TeamTent_Options' code, while it is loaded */
 
 static void qwc_patch_script(uint32_t j)
 {
@@ -636,24 +685,16 @@ static void qwc_patch_script(uint32_t j)
         } else {
             fprintf(stderr, "[MENU] Opening_MainMenu is not the disc's: no quit dialog\n");
         }
-    } else if (MEM32(j + 8) == kQwcOptions && app_SettingsItem() && getenv("RECOMP_QWC_VIDEO_ROW")) {
-        /* off unless RECOMP_QWC_VIDEO_ROW is set: entering Options with it crashed in the interpreter (OnConstruct),
-         * under study with the [VM] trace below; F10 still opens PC Settings */
+    } else if (MEM32(j + 8) == kQwcOptions && app_SettingsItem()) {
         static const uint8_t test[] = {0x4A, 0x68, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x69, 0x00, 0x5D, 0x15,
                                        0x00, 0x48, 0x03, 0xF6, 0x00, 0x00, 0x0D};
-        static const uint8_t def[] = {0x68, 0x00, 0x70, 0x22, 0x00, 0x48, 0x00, 0xBC, 0x22, 0x00, 0x79, 0x08, 0x05};
-        static const uint8_t cave[] = {
-            0x08, 0x05, 0x00, 0x00, 0x00, 0x0C, 0x48, 0xFF, 0xDB, 0x00, 0x00, 0x38,        /* SendAudioEvent(5) */
-            0x49, 0x00, 0x00, 0x1F, 0x0D, 0x05, kQwcSettingsExit, 0x00, 0x00, 0x00, 0x0B, /* this, 0x7F, */
-            0x05, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x48, 0xFF, 0xED, 0x00, 0x00, 0x38,        /* 0: RequestExit */
-            0x48, 0x00, 0xBC, 0x22, 0x00, 0x79,                                            /* goto return */
-        };
-        if (bytes_are(code + 0x13A5, test, sizeof test) && bytes_are(code + 0x2213, def, sizeof def)) {
+        /* OnMenuChoose's case for the Video row (+0x221E): SendAudioEvent(5), then this, 1, 0 for General_RequestExit */
+        static const uint8_t video[] = {0x49, 0x00, 0x00, 0x1F, 0x0D, 0x05, 0x01, 0x00, 0x00, 0x00, 0x0B};
+        if (bytes_are(code + 0x13A5, test, sizeof test) && bytes_are(code + 0x222A, video, sizeof video)) {
             MEM8(code + 0x13AA) = 2;
             MEM16(code + 0x13B0) = 0x141D;
-            put_bytes(code + 0x13B3, cave, sizeof cave);
-            s_opt_code = code, s_opt_size = MEM32(j + 0x10), s_opt_trace = 0;
-            MEM16(code + 0x221A) = 0x13B3;
+            MEM8(code + 0x2230) = kQwcSettingsExit;
+            s_opt_code = code, s_opt_size = MEM32(j + 0x10), s_bank_scanned = 0;
             fprintf(stderr, "[MENU] options: the PC's Video row opens PC Settings\n");
         } else {
             fprintf(stderr, "[MENU] TeamTent_Options is not the disc's: no PC Settings row\n");
@@ -692,28 +733,10 @@ void sub_000E1830(void)  /* General_RequestExit(layer, exit, flag), cdecl */
     sub_000E1830_gen();
 }
 
-/* diagnostic: the script interpreter (thiscall: object, code pointer) entering TeamTent_Options' functions, the first
- * 400 times after the screen loads (code offsets: OnConstruct is +0xF9E, OnHighlightMenu +0x1A93, OnMenuChoose
- * +0x20DD); for the crash on entering the screen with the PC Settings row */
+/* the script interpreter: while Options runs, its row's words (qwc_label_rows) */
 extern void sub_000ED490_gen(void);
-void sub_000ED490(void)
+void sub_000ED490(void)  /* the script interpreter, thiscall (this, object, code) */
 {
-    uint32_t pc = MEM32(g_esp + 8), off = pc - s_opt_code;
-    int mine = s_opt_code && off < s_opt_size && s_opt_trace < 400;
-    if (mine) {
-        s_opt_trace++;
-        fprintf(stderr, "[VM] options +0x%X in\n", off);
-        if (off == 0xF9E) {  /* OnConstruct: the code as the interpreter sees it, around both patches */
-            static const uint32_t spans[][2] = {{0x1398, 0x1430}, {0x2210, 0x2240}};
-            fprintf(stderr, "[VM] code at %08X, object %08X\n", s_opt_code, MEM32(g_esp + 4));
-            for (int k = 0; k < 2; k++)
-                for (uint32_t o = spans[k][0]; o < spans[k][1]; o += 16) {
-                    fprintf(stderr, "[VM] %04X:", o);
-                    for (uint32_t i = 0; i < 16; i++) fprintf(stderr, " %02X", MEM8(s_opt_code + o + i));
-                    fprintf(stderr, "\n");
-                }
-        }
-    }
+    if (s_opt_code && MEM32(g_esp + 8) - s_opt_code < s_opt_size) qwc_label_rows();
     sub_000ED490_gen();
-    if (mine) fprintf(stderr, "[VM] options +0x%X out\n", off);
 }
