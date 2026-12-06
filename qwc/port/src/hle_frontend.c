@@ -636,7 +636,9 @@ static void qwc_patch_script(uint32_t j)
         } else {
             fprintf(stderr, "[MENU] Opening_MainMenu is not the disc's: no quit dialog\n");
         }
-    } else if (MEM32(j + 8) == kQwcOptions && app_SettingsItem()) {
+    } else if (MEM32(j + 8) == kQwcOptions && app_SettingsItem() && getenv("RECOMP_QWC_VIDEO_ROW")) {
+        /* off unless RECOMP_QWC_VIDEO_ROW is set: entering Options with it crashed in the interpreter (OnConstruct),
+         * under study with the [VM] trace below; F10 still opens PC Settings */
         static const uint8_t test[] = {0x4A, 0x68, 0x00, 0x1E, 0x08, 0x01, 0x00, 0x00, 0x00, 0x69, 0x00, 0x5D, 0x15,
                                        0x00, 0x48, 0x03, 0xF6, 0x00, 0x00, 0x0D};
         static const uint8_t def[] = {0x68, 0x00, 0x70, 0x22, 0x00, 0x48, 0x00, 0xBC, 0x22, 0x00, 0x79, 0x08, 0x05};
