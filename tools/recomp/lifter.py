@@ -461,6 +461,9 @@ _EFLAGS_PRESERVE = frozenset({
     "addpd", "subpd", "mulpd", "divpd",
     # SSE/MMX integer
     "movd", "movq", "movntq",
+    # the other non-temporal stores write memory only, like movaps (lift_sse
+    # lifts them as it): a cmp before one still answers the jcc after it
+    "movntps", "movntpd", "movntdq",
     "cvtps2pi", "cvttps2pi", "pinsrw", "pextrw",
     "emms",
     "paddb", "paddw", "paddd", "paddq",
