@@ -14,6 +14,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <atomic>
@@ -50,6 +51,7 @@ const KeyName_ kKeyNames[] = {
 
 std::atomic<uint8_t> g_down[256];          // keys and mouse buttons held, by VK
 std::atomic<long> g_mouse_dx{0}, g_mouse_dy{0};  // raw movement not yet read
+std::atomic<bool> g_freecam{false};               // xboxrecomp: the free camera is on: the pointer stays in
 std::atomic<bool> g_focus{false};
 std::atomic<int> g_capture{-1};            // the menu waits for a key for this binding, -1 none
 std::atomic<uint32_t> g_captured{~0u};     // the key it got
@@ -241,7 +243,7 @@ static bool KbmActive() { return Get().kbm || !g_pad0.load(std::memory_order_rel
 void InputFrame() {
     // the pointer held in the game window while keyboard and mouse play, the window has the focus and no panel is up
     HWND w = static_cast<HWND>(Window());
-    bool want = KbmActive() && w && GetForegroundWindow() == w && !MenuOpen();
+    bool want = (KbmActive() || g_freecam) && w && GetForegroundWindow() == w && !MenuOpen();
     if (want) {
         RECT r;
         if (GetClientRect(w, &r)) {
@@ -374,4 +376,52 @@ extern "C" void app_InputRumble(uint16_t* left, uint16_t* right) {
     uint32_t k = s.vibration && s.controller ? std::min(s.vibration_strength, 100u) : 0;
     *left = uint16_t(*left * k / 100);
     *right = uint16_t(*right * k / 100);
+}
+
+// xboxrecomp: the free camera (hle_video.c): the keyboard read directly (whatever keyboard_mouse says), and the
+// pointer's movement, held at the middle of the game window while the camera is free; both only while a window of
+// this program has the focus and no panel is up
+// The collection's launcher keeps the focus when it starts the game, and someone playing with a controller never
+// clicks the game's window: the launcher's own windows count as the game's here.
+static DWORD LauncherPid() {
+    static DWORD parent = ~0u;
+    if (parent != ~0u) return parent;
+    parent = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return parent;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof pe;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+        if (pe.th32ProcessID == GetCurrentProcessId()) {
+            parent = pe.th32ParentProcessID;
+            break;
+        }
+    CloseHandle(snap);
+    return parent;
+}
+static bool FreeInput() {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return (pid == GetCurrentProcessId() || (pid && pid == LauncherPid())) && !app::MenuOpen();
+}
+extern "C" int app_FreeKey(int vk) { return FreeInput() && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+static bool g_free_center;
+extern "C" void app_FreeMouse(float* dx, float* dy) {
+    *dx = *dy = 0.0f;
+    HWND w = static_cast<HWND>(app::Window());
+    RECT r;
+    if (!FreeInput() || !w || !GetClientRect(w, &r)) {
+        g_free_center = false;
+        return;
+    }
+    POINT c{(r.left + r.right) / 2, (r.top + r.bottom) / 2}, p;
+    ClientToScreen(w, &c);
+    if (g_free_center && GetCursorPos(&p)) *dx = float(p.x - c.x), *dy = float(p.y - c.y);
+    SetCursorPos(c.x, c.y);
+    g_free_center = true;
+}
+extern "C" void app_FreeCamOn(int on) {
+    app::g_freecam = on != 0;
+    g_free_center = false;
+    app::g_mouse_dx = app::g_mouse_dy = 0;  // what moved meanwhile does not turn the game camera afterwards
 }

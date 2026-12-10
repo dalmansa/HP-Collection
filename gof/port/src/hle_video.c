@@ -24,6 +24,7 @@
 #endif
 #include <windows.h>
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -232,6 +233,7 @@ void sub_000CF260(void)
  * smoother frames at the same game speed. With fps_limit above 60 the draw period becomes 1 / fps_limit (1 ms when
  * unlocked) before each scheduler pass, and the game's own period comes back when the limit is 60 or less; the Swap
  * HLE still paces each frame. */
+static void free_toggle(void);
 extern void sub_00048870_gen(void);
 void sub_00048870(void)
 {
@@ -251,6 +253,7 @@ void sub_00048870(void)
             MEM32(period) = game_lo, MEM32(period + 4) = game_hi;
         active = 0;
     }
+    free_toggle();  /* the free camera (below) */
     sub_00048870_gen();
 }
 
@@ -272,4 +275,122 @@ void sub_00067FB0(void)
         fprintf(stderr, "[MOVIE] %s\n", now ? "playing: 4:3" : "done");
     }
     sub_00067FB0_gen();
+}
+
+/* xboxrecomp: free camera (P turns it on and off): the game stands still and the camera flies anywhere in the
+ * level, with W A S D (along the view), E or Space up, Q or Ctrl down, the mouse to look, Shift to go faster.
+ *  - The renderer's main camera (sub_000CF8F0) keeps its world matrix at +0x190 (position), +0x1A0 (right), +0x1B0
+ *    (up) and +0x1C0 (forward), and builds its view and culling from them. sub_000B7B80 sets the main view's camera
+ *    up (return 0x000B7CD0), then sub_000B7610 copies the view's settings over it and sets it up again (return
+ *    0x000B76FF): the second pass is the one drawn with, and the free camera writes its place before it.
+ *  - Standing still: the scheduler sub_00048870 runs the game's logic through vtable entry 0 of the object
+ *    sub_0009ABE0 registers (sub_0009ABA0) and draws through entry 1. While the camera is free the logic step is
+ *    skipped, and the game clock's run state (sub_00048860, read by the tick recorder sub_0003F100) answers 0, so
+ *    the clock that drawing interpolates on stands still too, as through the game's own stops, and goes on from
+ *    the same moment afterwards. */
+extern int app_FreeKey(int vk);
+extern void app_FreeMouse(float *dx, float *dy);
+extern void app_FreeCamOn(int on);
+static int s_free;
+static float s_fx, s_fy, s_fz, s_fyaw, s_fpitch;  /* the free camera's place and heading */
+
+/* P, read once a scheduler pass (sub_00048870), so it answers on any screen, menus too */
+static void free_toggle(void)
+{
+    static int p_was;
+    int p = app_FreeKey('P');
+    if (p && !p_was) {
+        s_free = !s_free;
+        app_FreeCamOn(s_free);
+        fprintf(stderr, "[FREECAM] %s\n", s_free ? "on: the game stands still" : "off");
+        if (s_free) {
+            float dx, dy;
+            app_FreeMouse(&dx, &dy);  /* drop what moved before */
+        }
+    }
+    p_was = p;
+}
+
+static void free_camera(uint32_t cam)
+{
+    static LARGE_INTEGER last, freq;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    float dt = last.QuadPart ? (float)(now.QuadPart - last.QuadPart) / (float)freq.QuadPart : 0.0f;
+    last = now;
+    if (dt > 0.1f) dt = 0.1f;
+    if (!s_free) {  /* follow the game's camera, to start from where it is */
+        s_fx = MEMF(cam + 0x190), s_fy = MEMF(cam + 0x194), s_fz = MEMF(cam + 0x198);
+        float fx = MEMF(cam + 0x1C0), fy = MEMF(cam + 0x1C4), fz = MEMF(cam + 0x1C8);
+        s_fyaw = atan2f(fx, fz);
+        s_fpitch = asinf(fy < -1.0f ? -1.0f : fy > 1.0f ? 1.0f : fy);
+        return;
+    }
+    float mx, my;
+    app_FreeMouse(&mx, &my);
+    s_fyaw -= mx * 0.0025f;  /* the game's heading turns the other way round */
+    s_fpitch -= my * 0.0025f;
+    if (s_fpitch > 1.5f) s_fpitch = 1.5f;
+    if (s_fpitch < -1.5f) s_fpitch = -1.5f;
+    float cp = cosf(s_fpitch);
+    float fx = sinf(s_fyaw) * cp, fy = sinf(s_fpitch), fz = cosf(s_fyaw) * cp;
+    float rx = cosf(s_fyaw), rz = -sinf(s_fyaw);                 /* right = world up x forward */
+    float ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx;  /* up = forward x right */
+    float speed = (app_FreeKey(VK_SHIFT) ? 18.0f : 6.0f) * dt;
+    float f = (float)(app_FreeKey('W') - app_FreeKey('S'));
+    float sd = (float)(app_FreeKey('D') - app_FreeKey('A'));
+    float v = (float)((app_FreeKey('E') | app_FreeKey(VK_SPACE)) - (app_FreeKey('Q') | app_FreeKey(VK_CONTROL)));
+    s_fx += (fx * f + rx * sd) * speed;
+    s_fy += (fy * f + v) * speed;
+    s_fz += (fz * f + rz * sd) * speed;
+    MEMF(cam + 0x190) = s_fx, MEMF(cam + 0x194) = s_fy, MEMF(cam + 0x198) = s_fz;
+    MEMF(cam + 0x1A0) = rx, MEMF(cam + 0x1A4) = 0.0f, MEMF(cam + 0x1A8) = rz;
+    MEMF(cam + 0x1B0) = ux, MEMF(cam + 0x1B4) = uy, MEMF(cam + 0x1B8) = uz;
+    MEMF(cam + 0x1C0) = fx, MEMF(cam + 0x1C4) = fy, MEMF(cam + 0x1C8) = fz;
+}
+
+extern void sub_000CF8F0_gen(void);
+void sub_000CF8F0(void)
+{
+    /* the pass at 0x000B76FF sets the drawn camera up; sub_000B7B80's own earlier pass (0x000B7CD0) does not run
+     * every frame, so the free camera goes by the later one alone */
+    static uint32_t seen[6];
+    static int nseen;
+    uint32_t ret = MEM32(g_esp);
+    if (ret == 0x000B76FFu) {
+        int k = 0;
+        while (k < nseen && seen[k] != g_ecx) k++;
+        if (k == nseen && nseen < 6) {
+            seen[nseen++] = g_ecx;
+            fprintf(stderr, "[FREECAM] drawn camera %08X\n", g_ecx);
+        }
+        free_camera(g_ecx);
+    }
+    sub_000CF8F0_gen();
+}
+
+/* the logic step (stdcall, one argument): skipped while the camera is free (the pads are at rest then too,
+ * hle_input.c). What is far from the player stays as the game left it: what to draw is kept up to date there */
+int hppoa_FreeCamOn(void) { return s_free; }
+extern void sub_0009ABA0_gen(void);
+void sub_0009ABA0(void)
+{
+    if (s_free) {
+        g_esp += 8;
+        return;
+    }
+    sub_0009ABA0_gen();
+}
+
+/* the game clock's run state: 0 (stopped) while the camera is free */
+extern void sub_00048860_gen(void);
+void sub_00048860(void)
+{
+    if (s_free) {
+        g_eax = 0;
+        g_esp += 4;
+        return;
+    }
+    sub_00048860_gen();
 }

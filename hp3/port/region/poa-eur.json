@@ -227,6 +227,14 @@
    "name": ".text exclusive end",
    "confidence": "high",
    "why": "Both section headers give .text VA 0x00011000 and size 0x00253C64; the return-address scan uses this exclusive bound. All section layouts and stored section bytes are identical in USA and EUR."
+  },
+  {
+   "from": "0x0030F948",
+   "to": "0x0030F948",
+   "kind": "data",
+   "name": "renderer (the 3D scene's camera at +0xCC)",
+   "confidence": "high",
+   "why": "Identical instruction at 0x000518D9 (sub_000518D0) reads the pointer, and sub_00031B40's callers hand the same renderer. All section layouts and stored section bytes are identical in USA and EUR."
   }
  ]
 }

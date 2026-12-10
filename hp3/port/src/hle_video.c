@@ -190,6 +190,15 @@ void sub_001A7450(void)
         ours = fps > 30 ? 1 : (game_floor > 1000 / 30 ? 1000 / 30 : game_floor);
         MEM32(t + 0x18) = ours;
     }
+    if (t == 0x0038BA6Cu) {
+        extern void hppoa_FreeToggle(void);
+        extern int hppoa_FreeCamOn(void);
+        hppoa_FreeToggle();  /* the free camera (below): P, read once a frame on any screen */
+        if (hppoa_FreeCamOn()) {  /* the game clock stands still: everything timed by it waits */
+            g_esp += 4;
+            return;
+        }
+    }
     uint32_t before = MEM32(t + 4);
     sub_001A7450_gen();
     if (t == 0x0038BA6Cu) {  /* [CLOCK] every 10 s: the game clock's ms against the real ones (1.00 = right speed) */
@@ -236,4 +245,103 @@ void sub_002143A0(void)
     if (scale) MEMF(params + 0x34) = k34 * ((1.0f - powf(1.0f - k, dt * 30.0f)) / k);
     sub_002143A0_gen();
     if (scale) MEMF(params + 0x34) = k34;
+}
+
+/* xboxrecomp: free camera (P turns it on and off): the game stands still and the camera flies anywhere in the
+ * level, with W A S D (along the view), E or Space up, Q or Ctrl down, the mouse to look, Shift to go faster.
+ *  - The camera keeps its world matrix at cam+0x10 (4x4, rows); sub_000376B0(this = cam, out) copies it out and
+ *    inverts it (sub_00036F20) into the view, which sub_00031B40 hands the renderer (sub_0002F420, renderer+0x250).
+ *    The free camera writes its matrix there first, for the 3D scene's camera ([[0x0030F948]+0xCC], the one
+ *    sub_000518D0 takes for the vertex programs).
+ *  - Standing still: the frame timer sub_001A7450 (this = 0x0038BA6C) is skipped, so the game clock (+4) that
+ *    about 70 callers read stops; the pads read at rest (hle_input.c). */
+extern int app_FreeKey(int vk);
+extern void app_FreeMouse(float *dx, float *dy);
+extern void app_FreeCamOn(int on);
+static int s_free;
+static float s_px, s_py, s_pz, s_yaw, s_pitch, s_hand = 1.0f;
+
+int hppoa_FreeCamOn(void) { return s_free; }
+
+void hppoa_FreeToggle(void)
+{
+    static int p_was;
+    int p = app_FreeKey('P');
+    if (p && !p_was) {
+        s_free = !s_free;
+        app_FreeCamOn(s_free);
+        fprintf(stderr, "[FREECAM] %s\n", s_free ? "on: the game stands still" : "off");
+        if (s_free) {
+            float dx, dy;
+            app_FreeMouse(&dx, &dy);
+        }
+    }
+    p_was = p;
+}
+
+static void free_camera(uint32_t cam)
+{
+    static LARGE_INTEGER last, freq;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    float dt = last.QuadPart ? (float)(now.QuadPart - last.QuadPart) / (float)freq.QuadPart : 0.0f;
+    last = now;
+    if (dt > 0.1f) dt = 0.1f;
+    uint32_t m = cam + 0x10;
+    if (!s_free) {  /* follow the game's camera, to start from where it is */
+        float fx = MEMF(m + 0x20), fy = MEMF(m + 0x24), fz = MEMF(m + 0x28);
+        s_px = MEMF(m + 0x30), s_py = MEMF(m + 0x34), s_pz = MEMF(m + 0x38);
+        s_yaw = atan2f(fx, fz);
+        s_pitch = asinf(fy < -1.0f ? -1.0f : fy > 1.0f ? 1.0f : fy);
+        /* which way round right is: up x forward or forward x up */
+        float rx = MEMF(m), rz = MEMF(m + 8);
+        s_hand = (rx * fz - rz * fx) >= 0.0f ? 1.0f : -1.0f;
+        return;
+    }
+    static int said;
+    if (!said++) {
+        fprintf(stderr, "[FREECAM] camera %08X:", cam);
+        for (int i = 0; i < 16; i++) fprintf(stderr, " %.3f", MEMF(m + 4 * i));
+        fprintf(stderr, "\n");
+    }
+    float mx, my;
+    app_FreeMouse(&mx, &my);
+    s_yaw += mx * 0.0025f * s_hand;
+    s_pitch -= my * 0.0025f;
+    if (s_pitch > 1.5f) s_pitch = 1.5f;
+    if (s_pitch < -1.5f) s_pitch = -1.5f;
+    float cp = cosf(s_pitch);
+    float fx = sinf(s_yaw) * cp, fy = sinf(s_pitch), fz = cosf(s_yaw) * cp;
+    float rx = cosf(s_yaw) * s_hand, rz = -sinf(s_yaw) * s_hand;  /* level, at right angles to forward */
+    float ux = fy * rz - fz * 0.0f, uy = fz * rx - fx * rz, uz = -fy * rx;
+    if (uy < 0.0f) ux = -ux, uy = -uy, uz = -uz;
+    float speed = (app_FreeKey(VK_SHIFT) ? 700.0f : 200.0f) * dt;  /* PoA's units are small: a corridor is hundreds across */
+    float f = (float)(app_FreeKey('W') - app_FreeKey('S'));
+    float sd = (float)(app_FreeKey('D') - app_FreeKey('A'));
+    float v = (float)((app_FreeKey('E') | app_FreeKey(VK_SPACE)) - (app_FreeKey('Q') | app_FreeKey(VK_CONTROL)));
+    s_px += (fx * f + rx * sd) * speed;
+    s_py += (fy * f + v) * speed;
+    s_pz += (fz * f + rz * sd) * speed;
+    MEMF(m + 0x00) = rx, MEMF(m + 0x04) = 0.0f, MEMF(m + 0x08) = rz, MEMF(m + 0x0C) = 0.0f;
+    MEMF(m + 0x10) = ux, MEMF(m + 0x14) = uy, MEMF(m + 0x18) = uz, MEMF(m + 0x1C) = 0.0f;
+    MEMF(m + 0x20) = fx, MEMF(m + 0x24) = fy, MEMF(m + 0x28) = fz, MEMF(m + 0x2C) = 0.0f;
+    MEMF(m + 0x30) = s_px, MEMF(m + 0x34) = s_py, MEMF(m + 0x38) = s_pz, MEMF(m + 0x3C) = 1.0f;
+}
+
+extern void sub_000376B0_gen(void);
+void sub_000376B0(void)
+{
+    uint32_t cam = ecx, r = MEM32(0x0030F948u);
+    static uint32_t seen[8];
+    static int nseen;
+    int k = 0;
+    while (k < nseen && seen[k] != cam) k++;
+    if (k == nseen && nseen < 8) {
+        seen[nseen++] = cam;
+        fprintf(stderr, "[FREECAM] camera %08X from %08X (scene camera %08X)\n", cam, MEM32(g_esp),
+                r ? MEM32(r + 0xCC) : 0);
+    }
+    if (r && cam == MEM32(r + 0xCC)) free_camera(cam);
+    sub_000376B0_gen();
 }

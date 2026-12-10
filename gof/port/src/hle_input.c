@@ -285,6 +285,7 @@ static void stick_compensate(SHORT *x, SHORT *y)
 }
 
 /* the pad as the game last read it: the debug trainer's noclip flies Harry with it (hle_trainer.c) */
+int hppoa_FreeCamOn(void);  /* hle_video.c */
 XBOX_GAMEPAD hppoa_last_pad;
 
 static void get_state_direct(void)
@@ -309,6 +310,7 @@ static void get_state_direct(void)
         /* the F10 options panel or the PC Settings page has the pad while it is open: the game sees it at rest
          * (after the trainer too, so a scripted test drives the page, not the game) */
         if (hppoa_MenuOpen()) memset(&s.Gamepad, 0, sizeof(s.Gamepad));
+        if (hppoa_FreeCamOn()) memset(&s.Gamepad, 0, sizeof(s.Gamepad));  /* hle_video.c: the free camera */
         if (g_h[h].port == 0) hppoa_SkipPad(&s.Gamepad);
         hppoa_last_pad = s.Gamepad;
         /* the packet number moves only when something changed, as XAPI's does */
